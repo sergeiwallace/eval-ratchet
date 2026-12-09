@@ -180,6 +180,28 @@ def test_given_a_bubblewrap_probe_that_does_not_finish_when_a_round_starts_then_
     assert no_records(tmp_path)
 
 
+def test_given_a_hung_probe_with_a_child_when_it_times_out_then_the_whole_group_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    argv_file, pid_file = tmp_path / "argv", tmp_path / "child.pid"
+    (bindir / "bwrap").write_text(
+        f'#!/bin/sh\necho "$@" > {argv_file}\nsleep 60 &\necho $! > {pid_file}\nwait\n'
+    )
+    (bindir / "bwrap").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setattr(sandbox, "_probed", {})
+    monkeypatch.setattr(sandbox, "PROBE_TIMEOUT_S", 1.0)
+    code, data = run(project(tmp_path))
+    assert code == 2
+    assert "did not finish" in data["error"]
+    assert "--die-with-parent" in argv_file.read_text().split(" -- ")[0].split()
+    child = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(child, 0)
+
+
 def sealed_project(tmp_path: Path) -> tuple[Path, Path]:
     cases = tmp_path / "p" / "evals"
     sealed = '[[suites]]\nname = "hidden"\ntrials = 1\nsplit = "sealed"\n'

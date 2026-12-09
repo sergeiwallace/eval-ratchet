@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 from collections.abc import Iterator
@@ -34,7 +35,48 @@ MERGED_USR = ("/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
 RESOLVER = Path("/etc/resolv.conf")
 GUARD_NAME = "s"  # trial-visible names stay neutral (vocabulary blinding)
 PROBE_TIMEOUT_S = 30.0
+REAP_GRACE_S = 2.0
 _probed: dict[str, str] = {}
+
+
+def run_probe(
+    argv: list[str], timeout: float, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run argv in its own process group; on timeout the whole group is stopped, not only argv[0].
+
+    Raises subprocess.TimeoutExpired after the group is gone.
+    """
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _stop_group(proc)
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _stop_group(proc: subprocess.Popen[str]) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            proc.communicate(timeout=REAP_GRACE_S)
+        except subprocess.TimeoutExpired:
+            continue
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            break
+    proc.wait()
 
 
 @dataclass(frozen=True)
@@ -144,13 +186,7 @@ def probe_reach(prefix: list[str], targets: list[str], who: str) -> None:
     """
     argv = [*prefix, "/bin/sh", "-c", _REACH_PROBE, "sh", *dict.fromkeys(targets)]
     try:
-        out = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-        )
+        out = run_probe(argv, 120, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IntegrityRefused(f"the reach check for {who} could not run: {exc}") from exc
     lines = out.stdout.splitlines()
@@ -239,11 +275,17 @@ def bwrap() -> str:
         inner = [path, "--dev-bind", "/", "/", "--unshare-net", "--unshare-pid"]
         inner += ["--proc", "/proc", "--", "/bin/sh", "-c", "exit 0"]
         try:
-            probe = subprocess.run(
-                [path, "--unshare-all", *system_args(), *visible, "--", *inner],
-                capture_output=True,
-                text=True,
-                timeout=PROBE_TIMEOUT_S,
+            probe = run_probe(
+                [
+                    path,
+                    "--unshare-all",
+                    "--die-with-parent",
+                    *system_args(),
+                    *visible,
+                    "--",
+                    *inner,
+                ],
+                PROBE_TIMEOUT_S,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise EnvironmentRefused(

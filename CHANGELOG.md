@@ -36,7 +36,9 @@
   error too, and every trial's reach check refuses a mount that exposes one. Admission's trials
   share one template the same way.
 - A bubblewrap namespace probe that does not finish (a heavily loaded host) now refuses the
-  round as a host refusal (exit 2) instead of failing with an internal error.
+  round as a host refusal (exit 2) instead of failing with an internal error. The namespace probe
+  and the reach probe run in their own process group, and a timeout stops the whole group, so no
+  child of a hung probe outlives it; the namespace probe's bwrap also carries `--die-with-parent`.
 - Fixture commits and the sealed clone's init and checkout no longer read the user's global git
   config, so the host's hooks and init template never run in or land in a trial clone.
 
