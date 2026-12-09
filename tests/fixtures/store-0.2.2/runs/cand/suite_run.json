@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "run_id": "cand",
+  "suite": "s",
+  "arm": "candidate",
+  "plugin_arm": null,
+  "split": "development",
+  "candidate_dimension": "harness_commit",
+  "case_set_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "trial_count": 3,
+  "case_ids": [
+    "a",
+    "b"
+  ],
+  "member_record_ids": [
+    "cand-a-1-0",
+    "cand-a-2-1",
+    "cand-a-3-2",
+    "cand-b-1-3",
+    "cand-b-2-4",
+    "cand-b-3-5"
+  ],
+  "normalized_key_sha256": "d4c52c483e4ab0c1e3c7e105fa97856b8bc0cde35e9d1ee82d04b601d695879f",
+  "state": "complete",
+  "started_at": "2026-12-09T00:05:00Z",
+  "ended_at": "2026-12-09T00:05:30Z",
+  "solved_cases": 2,
+  "cost_per_solved_case_usd": null,
+  "wall_seconds_per_solved_case": 1.5,
+  "purpose": "round",
+  "comparison_id": null,
+  "negative_control_run_id": null,
+  "ablation_clause": null,
+  "confirmation_attempt": null,
+  "control_of": null,
+  "arms_key": null,
+  "reduction_of": null
+}

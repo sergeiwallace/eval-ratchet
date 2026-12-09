@@ -16,8 +16,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -327,6 +329,16 @@ class RoundRecord(Record):
         if self.seal_tier != self.comparability_key.seal_tier:
             raise ValueError("seal_tier differs from comparability_key.seal_tier")
         return self
+
+    @model_serializer(mode="wrap")
+    def _flags_only_when_set(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A record that is neither draft nor advisory serializes, and so is digested and
+        signed, exactly as one 0.2.2 wrote without the two fields."""
+        data = handler(self)
+        for flag in ("draft", "advisory"):
+            if data.get(flag) is False:
+                del data[flag]
+        return data
 
 
 # Comparison -----------------------------------------------------------------------------------

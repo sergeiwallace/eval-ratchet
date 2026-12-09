@@ -603,7 +603,9 @@ Model section exactly; the engine adds `schema_version` to each.
   (`{exit_code, output}` from the admission command read before this trial, output truncated to
   1000 characters; null when no admission command is configured), `started_at`, `ended_at`,
   `previous_record_sha256`, `record_sha256`, `signature`, `draft` and `advisory` (copied from
-  the SuiteRun, false by default, inside `record_sha256`). The store sets `writer_id` and
+  the SuiteRun and inside `record_sha256`; each is written only when true, so a plain record
+  has the canonical form a 0.2.2 record has and an existing store still verifies). The store
+  sets `writer_id` and
   `signature` (section 11.3); `verify` refuses a record without either.
   `wall_seconds`, `cost_usd` and `admission` are benchmark fields, not comparability-key fields.
 - `Comparison`: `baseline_run_id`, `candidate_run_id`, `candidate_dimension`, `key_diff`,
