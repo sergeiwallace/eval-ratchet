@@ -136,9 +136,21 @@ class Store:
         folder = self.root / "calibrations" / _safe(judge_id, "judge id")
         return folder / f"{_safe(label_set_sha256, 'label set digest')}.json"
 
-    def write_calibration(self, calibration: JudgeCalibration) -> Path:
-        path = self.calibration_path(calibration.judge_id, calibration.label_set_sha256)
-        return self.write_json(path, calibration)
+    def write_calibration(self, calibration: JudgeCalibration) -> JudgeCalibration:
+        """Sign the calibration with this store's writer key and write it; the signed record."""
+        signer = self.signer()
+        draft = calibration.model_copy(update={"writer_id": signer.writer_id, "signature": None})
+        signed = draft.model_copy(update={"signature": signer.sign(_calibration_digest(draft))})
+        self.write_json(self.calibration_path(signed.judge_id, signed.label_set_sha256), signed)
+        return signed
+
+    def calibration_signed(self, calibration: JudgeCalibration) -> bool:
+        """Whether a writer of this store signed exactly this calibration."""
+        key = signing.known_writers(self.root).get(calibration.writer_id or "")
+        if key is None or not calibration.signature:
+            return False
+        digest = _calibration_digest(calibration)
+        return signing.signature_valid(key, digest, calibration.signature)
 
     def read_calibration(self, judge_id: str, label_set_sha256: str) -> JudgeCalibration | None:
         """The judge's calibration on that label set, or None when it has none."""
@@ -310,3 +322,8 @@ def _check_signature(
         raise ChainBroken(f"{where} names writer {record.writer_id}, not a writer of this store")
     if not signing.signature_valid(key, record.record_sha256, record.signature):
         raise ChainBroken(f"{where} signature does not verify for writer {record.writer_id}")
+
+
+def _calibration_digest(calibration: JudgeCalibration) -> str:
+    """SHA-256 of a calibration's canonical JSON without its signature."""
+    return sha256_text(canonical_json(calibration.model_dump(mode="json", exclude={"signature"})))

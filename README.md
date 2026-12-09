@@ -101,10 +101,12 @@ reserved on the budget ledger like any trial.
 - `evalratchet calibrate JUDGE` scores it against a label set of human verdicts: TPR, TNR, Gwet's
   AC1 with the confusion counts, the false-revert rate from `evalratchet review-revert`, and the
   floors that evidence would support. See the
-  [example report](docs/examples/calibration-report.md).
-- A judge blocks only once `[judges] policy_ref` names an approved policy and its calibration on
-  the current label set meets that policy's floors. A judge of the author's model family never
-  blocks.
+  [example report](docs/examples/calibration-report.md). Only a calibration scored from the
+  judge results recorded in verified runs is signed and stored.
+- A judge blocks only once `[judges] policy_ref` names a policy that a human listed in
+  `[judges] policy_authorities` approved (`evalratchet approve-judge-policy`), and its stored
+  calibration on the current label set meets that policy's floors. A judge of the author's model
+  family, or of a family the family table does not know, never blocks.
 
 ## Agents and telemetry
 

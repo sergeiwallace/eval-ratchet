@@ -145,7 +145,8 @@ def build_server(config: Path | None = None) -> MCPServer:
         description=(
             "Score a model judge on a label set (default [judges] label_set) from its verdicts "
             "file or recorded runs: TPR, TNR, Gwet's AC1, confusion counts, the false-revert "
-            "rate, proposed floors and whether it may block, as `calibrate --json` prints."
+            "rate, proposed floors and whether it may block, as `calibrate --json` prints. Only "
+            "run_ids, verified and signed, store a calibration; a verdicts file is report-only."
         )
     )
     def calibrate(

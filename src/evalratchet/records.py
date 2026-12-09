@@ -535,6 +535,11 @@ class JudgeCalibration(Record):
     anchor_pass: bool
     blocking_policy_ref: str | None
     measured_at: datetime
+    # The verified runs whose engine-recorded judge results it was scored from; empty for a
+    # report scored from a verdicts file, which is never stored.
+    run_ids: list[str]
+    writer_id: str | None = None  # set, with the signature, by the store that writes it
+    signature: str | None = None
 
 
 class JudgePolicyApproval(Record):

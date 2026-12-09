@@ -1013,7 +1013,8 @@ the SHA-256 of the file's bytes; `[judges] label_set` names the current one.
 Judge verdicts for calibration come from a JSONL file of the same shape, `{schema_version,
 judge_id, item_sha256, verdict (pass | fail | indeterminate), pair_id?, presentation_order?}`
 with `pair_id` and `presentation_order` together, or from recorded runs (`--run`), whose ordered
-and pointwise judge results carry the same fields.
+and pointwise judge results carry the same fields. Only recorded runs can make a calibration that
+lets a judge block (section 13.3); a verdicts file gives the report alone.
 
 ### 13.2 Judges and the protocol
 
@@ -1071,7 +1072,13 @@ advisory.
 
 `evalratchet calibrate JUDGE` takes a configured judge name (its current id) or a judge id, the
 label set (`--labels`, default `[judges] label_set`) and the judge's verdicts (`--verdicts FILE`
-or `--run RUN_ID` repeated, not both). It refuses when the judge has no verdicts there.
+or `--run RUN_ID` repeated, not both). It refuses when the judge has no verdicts there. Each
+`--run` is verified first, its chain and every signature as `verify` checks them, and a run that
+does not verify refuses the calibration (exit 2) with nothing written. Only a calibration from
+recorded runs is signed with the store's writer key and written; one from a verdicts file is
+reported and never stored, since nothing ties a file to the engine's own judge calls. The same
+item judged in several trials or runs is one observation per presentation order: their shared
+verdict, or indeterminate when they differ (the engine never retries, so this is not a retry).
 
 Each unit (a pair, or an item with no pair) takes the first label in file order that is not a
 re-label as its reference. The judge's verdict on a pair is the one both orders gave, else
@@ -1088,11 +1095,14 @@ once), `confidence_bounds` (`confidence`, `positives`, `negatives`, `tpr_lower_b
 `tnr_lower_bound`, the one-sided Clopper-Pearson lower bounds at `[judges] confidence`,
 `reviewer_pairs`, `retest_pairs`), `anchor_set_version` (`sha256:` over the anchor units and
 their labels, or `none`), `anchor_pass` (every anchor unit judged as labelled; false with none),
-`blocking_policy_ref` (the `policy_ref` it was measured under, null when empty) and
-`measured_at`. AC1 for two raters and a binary verdict is `(pa - pe) / (1 - pe)`, with `pa` the
+`blocking_policy_ref` (the `policy_ref` it was measured under, null when empty), `measured_at`,
+`run_ids` (the verified runs it was scored from; empty in a verdicts-file report), and
+`writer_id` and `signature` (the store's Ed25519 signature over the SHA-256 of the record's
+canonical JSON without `signature`; null in a report that was not stored). AC1 for two raters and a binary verdict is `(pa - pe) / (1 - pe)`, with `pa` the
 observed agreement, `q` the mean of the two raters' positive rates and `pe = 2q(1 - q)`.
 
-The payload is `{calibration, counts, proposed_floors, false_revert, blocking}`: `counts` holds
+The payload is `{calibration, source, counts, proposed_floors, false_revert, blocking}`: `source`
+is `{kind: recorded-runs | verdicts-file, stored, runs}`; `counts` holds
 `labels`, `units`, `scored`, `indeterminate` and `excluded` by reason; `proposed_floors` the
 evidence-sized proposal (`sample_size`, `positives`, `negatives`, `confidence`, `tpr_floor` and
 `tnr_floor`, the two lower bounds) with a `status` saying it is a proposal; `false_revert` the
@@ -1112,7 +1122,8 @@ A judge result blocks only when the case marks the grader `blocking`, the result
 it is the result that counts (not an ordered observation), the judge is not of the author's
 family, and none of these refusals applies: `[judges] policy_ref` is empty; the policy is not
 approved (below); `[judges] label_set`
-is empty or unreadable; the judge id has no calibration on the current label set; or that
+is empty or unreadable; the judge id has no calibration on the current label set; that
+calibration names no run or its signature does not verify against a writer of this store; or that
 calibration fails the policy, which is: measured under a different `policy_ref` or confidence,
 `anchor_pass` false, fewer `positives` or `negatives` than `min_positives` or `min_negatives`, a
 TPR or TNR lower bound below `tpr_floor` or `tnr_floor`, or more than `max_age_days` old. A

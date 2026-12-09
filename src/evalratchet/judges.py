@@ -304,9 +304,16 @@ def blocking_refusals(cfg: Config, jid: str, now: datetime | None = None) -> lis
         digest = label_set_sha256(path)
     except OSError:
         return [*found, f"the current label set {path} cannot be read"]
-    cal = Store(cfg.records_path).read_calibration(jid, digest)
+    store = Store(cfg.records_path)
+    cal = store.read_calibration(jid, digest)
     if cal is None:
         return [*found, f"{jid} has no calibration on the current label set"]
+    if not cal.run_ids or not store.calibration_signed(cal):
+        return [
+            *found,
+            f"{jid}'s calibration on the current label set is not one this store signed from "
+            "verified recorded runs",
+        ]
     if not found:
         found += policy_failures(cfg, cal, now or datetime.now(UTC))
     return found

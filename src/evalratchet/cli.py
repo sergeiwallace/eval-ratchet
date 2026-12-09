@@ -299,10 +299,12 @@ def calibrate(
         Path | None, typer.Option("--labels", help="The label set (default: [judges] label_set).")
     ] = None,
     verdicts: Annotated[
-        Path | None, typer.Option("--verdicts", help="The judge's verdicts as JSONL.")
+        Path | None,
+        typer.Option("--verdicts", help="Verdicts as JSONL: report only, never stored."),
     ] = None,
     run: Annotated[
-        list[str] | None, typer.Option("--run", help="A run whose recorded verdicts to use.")
+        list[str] | None,
+        typer.Option("--run", help="A verified run whose recorded verdicts to store."),
     ] = None,
     config: ConfigOpt = None,
     as_json: JsonOpt = False,

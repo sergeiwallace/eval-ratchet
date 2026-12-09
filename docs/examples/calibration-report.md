@@ -22,6 +22,7 @@ calibration of judge-0123456789abcdef on label set ec9b66c38fb5
   false-revert rate: 0 overturned of 0 reviewed reverts (none), sample size 0
   proposed floors: sample size 16, 8 positives, 8 negatives, TPR floor 0.400, TNR floor 0.529 at 95%
     a proposal sized by this evidence; no judge blocks until [judges] policy_ref names an approved policy and the judge meets its floors
+  source: a verdicts file; not stored, so it cannot let the judge block
   blocking: refused
     - [judges] policy_ref is empty: no blocking policy is approved
     - [judges] label_set is empty: there is no current label set
@@ -40,5 +41,8 @@ How to read it:
   bounds on TPR and TNR at `[judges] confidence`, with the sample size and class split. They are
   a proposal. A judge blocks only once `[judges] policy_ref` names an approved policy, the judge
   has a calibration on the current label set and that calibration meets the policy's floors.
+- The fixture's verdicts come from a file, so the report is printed and nothing is stored. Only
+  `--run RUN_ID`, the judge results the engine recorded in verified runs, writes the signed
+  calibration that can let a judge block.
 - The false-revert rate is overturned reverts over reviewed reverts in the regression suites,
   from the reviews `evalratchet review-revert` records. This project has none yet.

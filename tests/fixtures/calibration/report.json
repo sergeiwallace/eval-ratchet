@@ -26,13 +26,16 @@
     "label_set_sha256": "ec9b66c38fb524cdb6c450cb66ea18f83b4e388655179a0898c405598b3fea5f",
     "measured_at": "<measured_at>",
     "reviewer_ceiling_ac1": 0.7538461538461538,
+    "run_ids": [],
     "sample_size": 16,
     "schema_version": 1,
+    "signature": null,
     "test_retest_ac1": 0.5294117647058824,
     "tn": 7,
     "tnr": 0.875,
     "tp": 6,
-    "tpr": 0.75
+    "tpr": 0.75,
+    "writer_id": null
   },
   "counts": {
     "excluded": {
@@ -62,5 +65,10 @@
     "status": "a proposal sized by this evidence; no judge blocks until [judges] policy_ref names an approved policy and the judge meets its floors",
     "tnr_floor": 0.5293205913988683,
     "tpr_floor": 0.40031061080916697
+  },
+  "source": {
+    "kind": "verdicts-file",
+    "runs": 0,
+    "stored": false
   }
 }

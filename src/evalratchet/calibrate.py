@@ -143,25 +143,37 @@ def load_observations(path: Path) -> list[Observation]:
 def observations_from_runs(
     store: Store, run_ids: Sequence[str], judge_id: str
 ) -> list[Observation]:
-    """The judge's recorded verdicts in these runs: every ordered or pointwise result with an
-    item digest. A pair's counted result names no item and is rebuilt from its two orders."""
-    found = []
+    """The judge's verdicts the engine recorded in these runs, each run's chain and signatures
+    verified first (ChainBroken otherwise): every ordered or pointwise result with an item
+    digest. A pair's counted result names no item and is rebuilt from its two orders.
+
+    The same item judged in several trials is one observation per order: their shared verdict,
+    or indeterminate when the trials' verdicts differ. The engine never retries a judgement, so
+    a repeat is another trial's, not a retry.
+    """
+    seen: dict[tuple[str, int | None], tuple[str, str | None, set[str]]] = {}
     for run_id in run_ids:
+        store.verify(run_id)
         for record in store.read_records(run_id):
             for g in record.grader_results:
                 if g.judge_id != judge_id or g.item_sha256 is None:
                     continue
                 verdict = {True: "pass", False: "fail", None: "indeterminate"}[g.passed]
-                found.append(
-                    Observation(
-                        schema_version=1,
-                        judge_id=judge_id,
-                        item_sha256=g.item_sha256,
-                        verdict=verdict,
-                        pair_id=g.pair_id,
-                        presentation_order=g.presentation_order,  # type: ignore[arg-type]
-                    )
-                )
+                key = (g.pair_id or g.item_sha256, g.presentation_order)
+                seen.setdefault(key, (g.item_sha256, g.pair_id, set()))[2].add(verdict)
+    found = []
+    for (_, order), (item, pair, verdicts) in seen.items():
+        (verdict,) = verdicts if len(verdicts) == 1 else ("indeterminate",)
+        found.append(
+            Observation(
+                schema_version=1,
+                judge_id=judge_id,
+                item_sha256=item,
+                verdict=verdict,  # type: ignore[arg-type]
+                pair_id=pair,
+                presentation_order=order,  # type: ignore[arg-type]
+            )
+        )
     return found
 
 
@@ -255,6 +267,7 @@ def score(
     judge_id: str,
     confidence: float,
     policy_ref: str | None,
+    run_ids: Sequence[str] = (),
 ) -> tuple[JudgeCalibration, dict[str, Any]]:
     """The JudgeCalibration of one judge on one label set, and the counts behind it.
 
@@ -311,6 +324,7 @@ def score(
         anchor_pass=anchor_pass,
         blocking_policy_ref=policy_ref or None,
         measured_at=datetime.now(UTC).replace(microsecond=0),
+        run_ids=list(run_ids),
     )
     counts = {
         "labels": len(label_set.labels),
@@ -383,8 +397,10 @@ def calibrate_judge(
 ) -> dict[str, Any]:
     """Score a judge on a label set, record the JudgeCalibration and return the report.
 
-    The judge's verdicts come from a verdicts file or from the recorded runs named, never both.
-    The label set defaults to `[judges] label_set`.
+    The judge's verdicts come from the recorded runs named, whose chains and signatures are
+    verified first, or from a verdicts file, never both. Only a calibration from recorded runs
+    is signed and stored, so only one can let a judge block; a verdicts file gives the report
+    alone. The label set defaults to `[judges] label_set`.
     """
     from evalratchet.judges import blocking_refusals
 
@@ -403,12 +419,20 @@ def calibrate_judge(
     )
     if not any(o.judge_id == jid for o in found):
         raise Refusal(f"no verdicts from {jid} to calibrate")
-    record, counts = score(label_set, found, jid, cfg.judges.confidence, cfg.judges.policy_ref)
-    store.write_calibration(record)
+    record, counts = score(
+        label_set, found, jid, cfg.judges.confidence, cfg.judges.policy_ref, sorted(run_ids)
+    )
+    if run_ids:
+        record = store.write_calibration(record)
     bounds = record.confidence_bounds
     refusals = blocking_refusals(cfg, jid)
     return {
         "calibration": record.model_dump(mode="json"),
+        "source": {
+            "kind": "recorded-runs" if run_ids else "verdicts-file",
+            "stored": bool(run_ids),
+            "runs": len(run_ids),
+        },
         "counts": counts,
         "proposed_floors": {
             "status": PROPOSAL,
@@ -455,6 +479,11 @@ def report_text(data: dict[str, Any]) -> str:
         f"positives, {floors['negatives']} negatives, TPR floor {_num(floors['tpr_floor'])}, "
         f"TNR floor {_num(floors['tnr_floor'])} at {pct}",
         f"    {floors['status']}",
+        (
+            f"  source: {data['source']['runs']} verified recorded runs; signed and stored"
+            if data["source"]["stored"]
+            else "  source: a verdicts file; not stored, so it cannot let the judge block"
+        ),
         "  blocking: " + ("allowed" if blocking["allowed"] else "refused"),
     ]
     lines += [f"    - {why}" for why in blocking["refusals"]]

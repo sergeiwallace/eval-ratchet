@@ -41,6 +41,10 @@
   that policy. New MCP tools `judge`, `calibrate` and `review_revert`; Python API `judge_id`,
   `load_label_set`, `calibrate_judge` and `review_revert`. Judge prompt files and the label set
   are protected eval assets.
+- Only `calibrate --run` stores a calibration: each run is verified first, the JudgeCalibration
+  gains `run_ids`, `writer_id` and `signature`, and a calibration that names no run or does not
+  verify never lets a judge block. `--verdicts` prints the report and stores nothing; the payload
+  gains `source`.
 - A judge policy blocks only once approved: `[judges] policy_authorities`, the JudgePolicyApproval
   record in `policies/<policy_sha256>.json` bound to the exact `policy_ref`, confidence and
   floors, `evalratchet approve-judge-policy --by ID`, the MCP tool `approve_judge_policy` and the

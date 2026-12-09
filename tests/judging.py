@@ -53,10 +53,15 @@ output_usd_per_mtok = 2.0
 """
 
 
-def judge_case(spec: str, blocking: bool = True, deterministic: str = "exit_code") -> str:
+def judge_case(
+    spec: str,
+    blocking: bool = True,
+    deterministic: str = "exit_code",
+    reply: str = "the reply names GOOD-1",
+) -> str:
     """A command case that prints a short reply, with an exit-code grader and a judge."""
     return (
-        "prompt = \"printf 'the reply names GOOD-1\\n'\"\n"
+        f"prompt = \"printf '{reply}\\n'\"\n"
         f'[[graders]]\ntype = "{deterministic}"\nspec = {{ equals = 0 }}\n'
         f'[[graders]]\ntype = "llm"\nspec = {spec}\nblocking = {str(blocking).lower()}\n'
     )

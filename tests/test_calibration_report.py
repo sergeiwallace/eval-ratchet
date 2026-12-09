@@ -38,7 +38,7 @@ def without_stamp(data: dict[str, Any]) -> dict[str, Any]:
     return {**data, "calibration": {**data["calibration"], "measured_at": "<measured_at>"}}
 
 
-def test_given_the_fixture_label_set_when_calibrated_then_the_report_matches_the_tracked_one_and_the_record_is_stored(
+def test_given_the_fixture_label_set_when_calibrated_then_the_report_matches_the_tracked_one_and_nothing_is_stored(
     tmp_path: Path,
 ) -> None:
     cfg = write_config(tmp_path / "p", tmp_path / "rec")
@@ -50,8 +50,8 @@ def test_given_the_fixture_label_set_when_calibrated_then_the_report_matches_the
     assert (cal["tp"], cal["fp"], cal["tn"], cal["fn"]) == (6, 1, 7, 2)
     assert (cal["tpr"], cal["tnr"]) == (0.75, 0.875)
     assert cal["gwet_ac1"] == pytest.approx(0.62646, abs=5e-6)
-    stored = Store(tmp_path / "rec").read_calibration(JUDGE, cal["label_set_sha256"])
-    assert stored == JudgeCalibration.model_validate(cal)
+    assert data["source"] == {"kind": "verdicts-file", "stored": False, "runs": 0}
+    assert Store(tmp_path / "rec").read_calibration(JUDGE, cal["label_set_sha256"]) is None
 
 
 def test_given_the_fixture_label_set_when_calibrated_as_text_then_it_is_the_tracked_example_report(
@@ -177,6 +177,18 @@ def test_given_a_recorded_pairwise_judgement_when_calibrated_from_its_run_then_t
     cal = data["calibration"]
     assert (cal["judge_id"], cal["sample_size"], cal["tp"]) == (counted["judge_id"], 1, 1)
     assert data["counts"]["labels"] == 2
+    assert data["source"] == {"kind": "recorded-runs", "stored": True, "runs": 1}
+    stored = project.store.read_calibration(cal["judge_id"], cal["label_set_sha256"])
+    assert stored == JudgeCalibration.model_validate(cal)
+    assert stored.run_ids == [run_id] and project.store.calibration_signed(stored)
+
+    _, again = project.run()
+    code, data = cli_json(
+        "calibrate", "reviewer", "--labels", str(labels), "--run", run_id,
+        "--run", again["run"]["run_id"], "--config", str(project.cfg),
+    )  # fmt: skip
+    assert code == 0, data
+    assert (data["calibration"]["sample_size"], data["source"]["runs"]) == (1, 2)
 
 
 def test_given_no_verdicts_from_the_judge_when_calibrated_then_it_is_refused(

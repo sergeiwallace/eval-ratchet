@@ -16,8 +16,8 @@ from typing import Any
 from evalratchet import load_config
 from evalratchet.judges import blocking_refusals
 from evalratchet.records import JudgeCalibration
-from tests.helpers import cli_json
-from tests.judging import DECISION, JudgedProject
+from tests.helpers import cli_json, write_case
+from tests.judging import DECISION, PAIRWISE, JudgedProject, judge_case
 
 POLICY = f"""
 [judges]
@@ -32,6 +32,7 @@ tpr_floor = 0.3
 tnr_floor = 0.3
 max_age_days = 30
 """
+CAL_SUITE = '\n[[suites]]\nname = "cal"\ntrials = 1\n'
 FAILS = ("--prefer", "names nothing")  # the judge prefers the reference: the trial fails it
 
 
@@ -44,29 +45,39 @@ def calibrated(
 ) -> JudgedProject:
     """A project whose judge has been calibrated on six correctly judged anchor items, under a
     policy a listed human approved."""
-    p = JudgedProject(tmp_path, *(fake_args or FAILS), extra=policy, **project)
+    p = JudgedProject(tmp_path, *(fake_args or FAILS), extra=CAL_SUITE + policy, **project)
     if approve and DECISION in policy:
         code, data = cli_json("approve-judge-policy", "--by", "owner", "--config", str(p.cfg))
         assert code == 0, data
-    labels = [
-        {"schema_version": 1, "item_sha256": digest(n), "verdict": "fail" if n < 3 else "pass",
-         "labeller_id": "reviewer-1", "source_kind": "anchor"}
-        for n in range(6)
-    ]  # fmt: skip
-    (p.root / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in labels))
-    _, shown = cli_json("judge", "reviewer", "--config", str(p.cfg))
-    verdicts = [
-        {"schema_version": 1, "judge_id": shown["judge_id"], "item_sha256": r["item_sha256"],
-         "verdict": r["verdict"]}
-        for r in labels
-    ]  # fmt: skip
-    (tmp_path / "verdicts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in verdicts))
-    code, data = cli_json(
-        "calibrate", "reviewer", "--verdicts", str(tmp_path / "verdicts.jsonl"),
-        "--config", str(p.cfg),
-    )  # fmt: skip
+    run_id = anchor_run(p)
+    code, data = cli_json("calibrate", "reviewer", "--run", run_id, "--config", str(p.cfg))
     assert code == 0, data
+    assert data["source"] == {"kind": "recorded-runs", "stored": True, "runs": 1}
     return p
+
+
+def anchor_run(p: JudgedProject) -> str:
+    """Run six anchor cases through the project's judge and label each pair as a person would:
+    a reply that names nothing fails, one that names something passes. Returns the run id."""
+    for n in range(6):
+        fails = n < 3
+        reply = f"reply {n} names GOOD-{n}" if fails else f"reply {n} names nothing"
+        write_case(
+            p.root, f"anchor-{n}", judge_case(PAIRWISE, reply=reply), suite="cal",
+            files={"reference.txt": f"the reply names nothing {n}\n" if fails else f"ok {n}\n"},
+        )  # fmt: skip
+    code, data = cli_json("run", "--suite", "cal", "--config", str(p.cfg))
+    run_id = data["run"]["run_id"]
+    labels = []
+    for record in p.store.read_records(run_id):
+        first = next(g for g in record.grader_results if g.presentation_order == 1)
+        human = "fail" if record.case_id < "anchor-3" else "pass"
+        labels.append(
+            {"schema_version": 1, "item_sha256": first.item_sha256, "verdict": human,
+             "labeller_id": "reviewer-1", "source_kind": "anchor", "pair_id": first.pair_id}
+        )  # fmt: skip
+    (p.root / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in labels))
+    return run_id
 
 
 def counted(p: JudgedProject) -> tuple[int, dict[str, Any], str]:
@@ -221,3 +232,62 @@ def test_given_an_approval_whose_approver_was_delisted_when_the_judge_fails_then
     assert result["blocking"] is False
     assert "'owner', who approved the policy, is not a human listed" in result["detail"]
     assert (code, outcome) == (0, "pass")
+
+
+def test_given_perfect_verdicts_from_a_file_when_calibrated_then_nothing_is_stored_and_the_judge_cannot_block(
+    tmp_path: Path,
+) -> None:
+    p = JudgedProject(tmp_path, *FAILS, extra=POLICY)
+    assert cli_json("approve-judge-policy", "--by", "owner", "--config", str(p.cfg))[0] == 0
+    labels = [
+        {"schema_version": 1, "item_sha256": digest(n), "verdict": "fail" if n < 3 else "pass",
+         "labeller_id": "reviewer-1", "source_kind": "anchor"}
+        for n in range(6)
+    ]  # fmt: skip
+    (p.root / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in labels))
+    _, shown = cli_json("judge", "reviewer", "--config", str(p.cfg))
+    fabricated = [
+        {"schema_version": 1, "judge_id": shown["judge_id"], "item_sha256": r["item_sha256"],
+         "verdict": r["verdict"]}
+        for r in labels
+    ]  # fmt: skip
+    path = tmp_path / "verdicts.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in fabricated))
+    code, data = cli_json("calibrate", "reviewer", "--verdicts", str(path), "--config", str(p.cfg))
+    assert code == 0, data
+    assert (data["calibration"]["tpr"], data["calibration"]["tnr"]) == (1.0, 1.0)
+    assert data["source"] == {"kind": "verdicts-file", "stored": False, "runs": 0}
+    assert not (p.records / "calibrations").exists()
+    code, result, outcome = counted(p)
+    assert result["blocking"] is False
+    assert "has no calibration on the current label set" in result["detail"]
+    assert (code, outcome) == (0, "pass")
+
+
+def test_given_a_stored_calibration_edited_after_signing_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
+    tmp_path: Path,
+) -> None:
+    p = calibrated(tmp_path, policy=POLICY.replace("min_positives = 3", "min_positives = 4"))
+    (path,) = (p.records / "calibrations").glob("*/*.json")
+    cal = JudgeCalibration.model_validate_json(path.read_text())
+    bounds = {**cal.confidence_bounds, "positives": 40}
+    path.write_text(cal.model_copy(update={"confidence_bounds": bounds}).model_dump_json())
+    code, result, outcome = counted(p)
+    assert result["blocking"] is False
+    assert "is not one this store signed from verified recorded runs" in result["detail"]
+    assert (code, outcome) == (0, "pass")
+
+
+def test_given_a_run_whose_records_were_edited_when_calibrated_from_it_then_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    p = JudgedProject(tmp_path, *FAILS, extra=CAL_SUITE + POLICY)
+    run_id = anchor_run(p)
+    records = p.store.records_path(run_id)
+    text = records.read_text()
+    assert '"passed":false' in text
+    records.write_text(text.replace('"passed":false', '"passed":true'))
+    code, data = cli_json("calibrate", "reviewer", "--run", run_id, "--config", str(p.cfg))
+    assert code == 2
+    assert run_id in data["error"]
+    assert not (p.records / "calibrations").exists()
