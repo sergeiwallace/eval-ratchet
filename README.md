@@ -68,7 +68,8 @@ When a case's `command` grader runs a check script from the repository under tes
 must already exist at the baseline commit. It runs from each arm's own clone, and the case set is
 removed from that clone, so land the script on the baseline first as its own bootstrap commit and
 list it in `[integrity] protected_paths`. Otherwise the baseline grades 0 of N and the first
-comparison measures adding the script. See
+comparison measures adding the script. An agent trial can still rewrite its clone's copy before
+grading, a known gap described in
 [docs/contracts.md](docs/contracts.md#41-where-a-check-script-lives).
 
 ## The four loops
