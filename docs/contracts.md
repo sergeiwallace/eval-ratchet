@@ -669,9 +669,21 @@ digest when it passes or the grader's code digest when it has none; a failing an
 - `score`: a fresh clone of only the pinned commit in a new directory under `seal.scratch_root`,
   with every ref but a detached HEAD removed and a check that no other commit or ref resolves;
   `seal.exclude_paths` removed; the clone deleted after grading; the free-space floor checked
-  before each trial; admission before each launch. The Claude Code runners also run the agent in
-  a bubblewrap sandbox (`evalratchet.sandbox`) whose root holds only the read-only system
-  directories, a private `/proc`, `/dev` and `/tmp`, the clone and a fresh `HOME` read-write, and
+  before each trial; admission before each launch. A run fetches each (source, commit) once into
+  a sealed template there (checked out, purged and verified) and gives each trial its own byte
+  copy of it in a new directory. Runs launched together (two arms, a confirmation, a negative
+  control) each keep their own templates and fixture repositories. A template's and a copy's
+  `.git` must be a plain directory with no symlink, `objects/info/alternates`, `commondir` or
+  `gitdir`, and a copy shares no inode with its template. The copy is checked again before the
+  trial starts (no excluded path, only the pinned commit, no ref, no excluded object) and a copy
+  that fails refuses the trial. An admission solution copied over it may not hold an excluded
+  path or `.git`, and the copy is checked again after it lands. Copies are deleted after their
+  trial and templates when their run ends, on error too. A delete restores permissions and
+  retries; a directory still on disk after that refuses the round (exit 2), naming it. Templates are in every trial's
+  protected read set (section 11.2), so a trial whose mounts expose one is refused. The Claude
+  Code runners also run the agent in a bubblewrap sandbox (`evalratchet.sandbox`) whose root
+  holds only the read-only system directories, a private `/proc`, `/dev` and `/tmp`, the clone
+  and a fresh `HOME` read-write, and
   the executable, `ro_paths` and `credential_paths` read-only, with only the enumerated
   environment. Every shell the agent starts runs through `CLAUDE_CODE_SHELL_PREFIX` in a second
   bwrap layer with no network, a private PID namespace and `/proc`, the credential mounts and
@@ -876,7 +888,7 @@ protected_paths = ["anchors"]          # optional; anything else a fix or a tria
 
 Before every trial, inside that trial's own bubblewrap sandbox and with its exact mounts, a probe
 tries to create a file in every protected directory, open every protected file for append, and
-read `records_dir` and every sealed case but the trial's own. Each host path is probed at every
+read `records_dir`, the run's sealed templates and every sealed case but the trial's own. Each host path is probed at every
 place a mount makes it visible. Any success aborts the round before a grader runs (exit 2, the
 reason naming each `writable` or `readable` path, no RoundRecord written); so does a probe that
 cannot run, and a launch given no protected paths. The `command` runner runs its process inside

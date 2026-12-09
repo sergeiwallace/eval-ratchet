@@ -133,6 +133,17 @@ def test_given_a_reference_that_fails_when_admitted_then_refused(tmp_path: Path)
     assert "reference solution did not pass" in result.stderr
 
 
+def test_given_a_solution_holding_an_excluded_path_when_admitted_then_its_trial_never_runs(
+    tmp_path: Path,
+) -> None:
+    leak = {"reference/evals/answers.txt": "the answer\n"}
+    cfg, case_dir = make_case(tmp_path, {**NULL_EXIT_0, **leak})
+    result = admit(cfg, case_dir, *HUMAN)
+    assert result.exit_code == 2
+    assert "reference solution did not pass (error" in result.stderr
+    assert "writes 'evals', which is excluded" in result.stderr
+
+
 def test_given_no_review_when_admitted_then_refused(tmp_path: Path) -> None:
     cfg, case_dir = make_case(tmp_path, NULL_EXIT_0)
     result = admit(cfg, case_dir)

@@ -16,7 +16,9 @@ IDENTITY = {
 
 
 def git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, **IDENTITY}
+    """Run git in a test repository without the developer's global config, whose hooks would
+    otherwise run on every test commit (about 2 s each on a host with a Python commit hook)."""
+    env = {**os.environ, **IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull}
     out = subprocess.run(
         ["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True
     )
