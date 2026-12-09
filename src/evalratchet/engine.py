@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from evalratchet import plugins, telemetry
-from evalratchet.budget import Ledger, require_limits, trial_reservation_usd
+from evalratchet.budget import UNRESOLVED, Ledger, require_limits, trial_reservation_usd
 from evalratchet.cases import CANDIDATE_COMMIT, SELF_REPO, LoadedCase, case_set_sha256, load_suite
 from evalratchet.config import Config
 from evalratchet.errors import (
@@ -163,6 +163,33 @@ def decide(result: TrialResult | None, grades: list[GraderResult]) -> str:
     return "pass"
 
 
+def reserve(ledger: Ledger, runner: Runner, identity: RunnerIdentity, spec: TrialSpec) -> str:
+    """Reserve a trial before it launches and return its ledger entry id.
+
+    A batch runner launches every trial of a case at once, so the launch reserves all of them;
+    a later trial whose result the runner already holds settles the reservation made then.
+    """
+    if not identity.batch_trials:
+        entry_id = f"{spec.case_id}--{spec.trial}--{uuid.uuid4().hex[:8]}"
+        ledger.reserve_trial(entry_id, identity)
+        return entry_id
+    prefix = f"{spec.case_id}--{spec.trial}--batch-"
+    if runner.holds_result(spec):  # type: ignore[attr-defined]
+        held = [
+            e.call_or_trial_id
+            for e in ledger.read().entries
+            if e.state == UNRESOLVED and e.call_or_trial_id.startswith(prefix)
+        ]
+        if not held:
+            raise BudgetRefused(f"{spec.case_id} trial {spec.trial} has no open reservation")
+        return held[-1]
+    batch = uuid.uuid4().hex[:8]
+    ids = {t: f"{spec.case_id}--{t}--batch-{batch}" for t in range(1, spec.trials + 1)}
+    for trial_id in ids.values():
+        ledger.reserve_trial(trial_id, identity)
+    return ids[spec.trial]
+
+
 def execute_trial(
     cfg: Config,
     case: LoadedCase,
@@ -182,11 +209,11 @@ def execute_trial(
     refusal such as an expired credential.
     """
     identity = runner.identity()
-    entry_id = f"{spec.case_id}--{spec.trial}--{uuid.uuid4().hex[:8]}"
+    entry_id = ""
     if identity.spends:
         if ledger is None:
             raise BudgetRefused(f"runner for {spec.case_id} can spend money and has no ledger")
-        ledger.reserve_trial(entry_id, identity)
+        entry_id = reserve(ledger, runner, identity, spec)
     readings: list[AdmissionReading | None] = []
     stop: Refusal | None = None
     result: TrialResult | None = None
@@ -416,7 +443,7 @@ def run_suite(
             log.info("run.started", suite=suite, arm=arm, cases=len(cases), trials=k)
             for index, (case, t) in enumerate(order):
                 bind_contextvars(case_id=case.case_id, trial=t)
-                spec = TrialSpec(run_id, case.case_id, t, rng.randrange(2**31), index)
+                spec = TrialSpec(run_id, case.case_id, t, rng.randrange(2**31), index, trials=k)
                 identity = identities[case.runner]
                 out = execute_trial(
                     cfg,

@@ -24,6 +24,9 @@ class RunnerIdentity:
     call_max_output_tokens: int | None = None
     overshoot_calls: int = 1
     plugin_arm: Literal["with", "without"] | None = None
+    # True when one launch runs every trial of a case (an Inspect task's epochs): the runner then
+    # implements holds_result(trial), and the engine reserves the whole launch before it starts.
+    batch_trials: bool = False
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,7 @@ class TrialSpec:
     trial: int
     seed: int
     order_index: int
+    trials: int = 1  # the run's trial count for this case
 
 
 @dataclass(frozen=True)
