@@ -1,0 +1,57 @@
+# evalratchet configuration. Full schema: docs/contracts.md section 1.
+# Read at call time by every command; unknown keys are an error.
+schema_version = 1
+
+[project]
+name = "example"
+cases_dir = "evals"                    # suites live in <cases_dir>/<suite>/<case>/case.toml
+records_dir = "~/.local/state/evalratchet/example"
+                                       # runner-owned record store; must resolve outside this
+                                       # repository and outside every trial workspace
+
+[[suites]]
+name = "example"
+kind = "regression"                    # regression | capability
+trials = 3                             # k per case for a development round
+runner = "command"
+split = "development"                  # development | sealed
+
+[runners.command]
+timeout_s = 60
+
+[seal]
+tier = "score"                         # fresh single-commit clone per trial, eval assets removed
+scratch_root = ""                      # empty = the system temp dir; never inside a repository
+min_free_mb = 256                      # refuse a trial when free space is below this
+exclude_paths = ["evals"]              # removed from every trial clone
+
+[admission]
+max_concurrency = 1
+command = []                           # optional argv run before each trial: exit 0 admit,
+                                       # 2 hold (one at a time), anything else refuses the trial
+vocabulary = ["eval", "test", "judge", "experiment", "rubric", "score", "compare", "benchmark",
+              "candidate", "arena"]       # admission refuses these in trial-visible case material
+
+[budget]
+limit_source = ""                      # required once any runner can spend money
+
+[compare]
+confirm_trials = 10
+confidence = 0.95
+
+[judges]
+policy_ref = ""                        # empty = every model judge is advisory
+
+[waivers]
+authorities = []                       # [{ id = "...", kind = "human" }]
+
+[gate]
+blocking = false
+
+[logging]
+format = "json"                        # json | console
+level = "info"
+
+[telemetry]
+enabled = true                         # spans are created; nothing is exported by default
+otlp_endpoint = ""

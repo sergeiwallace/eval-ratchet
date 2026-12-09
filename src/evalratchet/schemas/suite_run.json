@@ -1,0 +1,166 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "arm": {
+      "enum": [
+        "baseline",
+        "candidate"
+      ],
+      "title": "Arm",
+      "type": "string"
+    },
+    "candidate_dimension": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Candidate Dimension"
+    },
+    "case_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Case Set Sha256",
+      "type": "string"
+    },
+    "cost_per_solved_case_usd": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Per Solved Case Usd"
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ended At"
+    },
+    "member_record_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Member Record Ids",
+      "type": "array"
+    },
+    "normalized_key_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Normalized Key Sha256"
+    },
+    "plugin_arm": {
+      "anyOf": [
+        {
+          "enum": [
+            "with",
+            "without"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Plugin Arm"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "solved_cases": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Solved Cases",
+      "type": "integer"
+    },
+    "split": {
+      "enum": [
+        "development",
+        "sealed"
+      ],
+      "title": "Split",
+      "type": "string"
+    },
+    "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "running",
+        "complete",
+        "kept",
+        "reverted",
+        "invalid"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "suite": {
+      "title": "Suite",
+      "type": "string"
+    },
+    "trial_count": {
+      "minimum": 1,
+      "title": "Trial Count",
+      "type": "integer"
+    },
+    "wall_seconds_per_solved_case": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Wall Seconds Per Solved Case"
+    }
+  },
+  "required": [
+    "run_id",
+    "suite",
+    "arm",
+    "split",
+    "candidate_dimension",
+    "case_set_sha256",
+    "trial_count",
+    "member_record_ids",
+    "normalized_key_sha256",
+    "state",
+    "started_at"
+  ],
+  "title": "SuiteRun",
+  "type": "object"
+}

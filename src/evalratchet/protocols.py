@@ -1,0 +1,80 @@
+"""The runner and grader protocols plugins implement (contract sections 3 and 4)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from evalratchet.records import EvalCase, GraderResult
+
+
+@dataclass(frozen=True)
+class RunnerIdentity:
+    agent_model: str | None
+    effort: str | None
+    runner_version: str
+    resource_limits: dict[str, Any]
+    spends: bool = False
+    per_trial_cap_usd: float | None = None
+
+
+@dataclass(frozen=True)
+class TrialWorkspace:
+    path: Path
+    artifacts_dir: Path
+    env: tuple[str, ...]
+    commit: str
+    home: Path
+    case_dir: Path
+
+
+@dataclass(frozen=True)
+class TrialSpec:
+    run_id: str
+    case_id: str
+    trial: int
+    seed: int
+    order_index: int
+
+
+@dataclass(frozen=True)
+class TrialResult:
+    exit_state: Literal["completed", "timeout", "error"]
+    exit_code: int | None
+    stdout_path: Path | None
+    stderr_path: Path | None
+    transcript_path: Path | None
+    started_at: datetime
+    ended_at: datetime
+    tool_calls: list[str] = field(default_factory=list)
+    cost_usd: float = 0.0
+    usage: dict[str, Any] = field(default_factory=dict)
+
+
+@runtime_checkable
+class Runner(Protocol):
+    name: str
+
+    def __init__(self, settings: dict[str, Any]) -> None: ...
+
+    def identity(self) -> RunnerIdentity: ...
+
+    def run_trial(
+        self, case: EvalCase, workspace: TrialWorkspace, trial: TrialSpec
+    ) -> TrialResult: ...
+
+
+@runtime_checkable
+class Grader(Protocol):
+    type: str
+    deterministic: bool
+
+    def grade(
+        self,
+        case: EvalCase,
+        spec: dict[str, Any],
+        result: TrialResult,
+        workspace: TrialWorkspace,
+    ) -> GraderResult: ...

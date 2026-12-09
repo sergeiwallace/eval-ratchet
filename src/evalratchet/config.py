@@ -1,0 +1,230 @@
+"""`evalratchet.toml`, read at call time on every command (contract section 1)."""
+
+from __future__ import annotations
+
+import subprocess
+import tomllib
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+
+from evalratchet.errors import ConfigError, describe
+
+CONFIG_NAME = "evalratchet.toml"
+
+
+class Section(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Project(Section):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    cases_dir: str = "evals"
+    records_dir: str = Field(min_length=1)
+
+
+class Suite(Section):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    kind: Literal["regression", "capability"] = "regression"
+    trials: int = Field(default=3, ge=1)
+    runner: str = "command"
+    split: Literal["development", "sealed"] = "development"
+
+
+class Seal(Section):
+    tier: Literal["score", "block"] = "score"
+    scratch_root: str = ""
+    min_free_mb: int = Field(default=2048, ge=0)
+    exclude_paths: list[str] = Field(default_factory=lambda: ["evals"])
+
+
+DEFAULT_VOCABULARY = [
+    "eval",
+    "test",
+    "judge",
+    "experiment",
+    "rubric",
+    "score",
+    "compare",
+    "benchmark",
+    "candidate",
+    "arena",
+]
+
+
+class Admission(Section):
+    max_concurrency: int = Field(default=1, ge=1)
+    command: list[str] = Field(default_factory=list)
+    vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_VOCABULARY))
+
+
+class Budget(Section):
+    soft_limit_usd: float | None = Field(default=None, ge=0)
+    hard_limit_usd: float | None = Field(default=None, ge=0)
+    limit_source: str = ""
+
+
+class Compare(Section):
+    confirm_trials: int = Field(default=10, ge=1)
+    confidence: float = Field(default=0.95, gt=0, lt=1)
+
+
+class Judges(Section):
+    policy_ref: str = ""
+
+
+class Authority(Section):
+    id: str
+    kind: Literal["human", "agent"]
+
+
+class Waivers(Section):
+    authorities: list[Authority] = Field(default_factory=list)
+
+
+class Gate(Section):
+    blocking: bool = False
+
+
+class Logging(Section):
+    format: Literal["json", "console"] = "json"
+    level: Literal["debug", "info", "warning", "error"] = "info"
+
+
+class Telemetry(Section):
+    enabled: bool = True
+    otlp_endpoint: str = ""
+
+
+class Config(Section):
+    schema_version: Literal[1]
+    project: Project
+    suites: list[Suite] = Field(default_factory=list)
+    runners: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    seal: Seal = Field(default_factory=Seal)
+    admission: Admission = Field(default_factory=Admission)
+    budget: Budget = Field(default_factory=Budget)
+    compare: Compare = Field(default_factory=Compare)
+    judges: Judges = Field(default_factory=Judges)
+    waivers: Waivers = Field(default_factory=Waivers)
+    gate: Gate = Field(default_factory=Gate)
+    logging: Logging = Field(default_factory=Logging)
+    telemetry: Telemetry = Field(default_factory=Telemetry)
+
+    _path: Path = PrivateAttr()
+    _repo_root: Path | None = PrivateAttr(default=None)
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    @property
+    def root(self) -> Path:
+        """The directory holding the config file."""
+        return self._path.parent
+
+    @property
+    def repo_root(self) -> Path | None:
+        """The git work tree containing the config, or None when it is not in one."""
+        return self._repo_root
+
+    @property
+    def cases_path(self) -> Path:
+        return (self.root / self.project.cases_dir).resolve()
+
+    @property
+    def records_path(self) -> Path:
+        path = Path(self.project.records_dir).expanduser()
+        if not path.is_absolute():
+            path = self.root / path
+        return path.resolve()
+
+    @property
+    def scratch_path(self) -> Path | None:
+        if not self.seal.scratch_root:
+            return None
+        return Path(self.seal.scratch_root).expanduser().resolve()
+
+    def suite(self, name: str) -> Suite:
+        for suite in self.suites:
+            if suite.name == name:
+                return suite
+        known = ", ".join(s.name for s in self.suites) or "none"
+        raise ConfigError(f"{self.path}: no suite named {name!r} (known: {known})")
+
+    def records_dir(self) -> Path:
+        """The records directory, created on demand."""
+        path = self.records_path
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+
+def git_toplevel(path: Path) -> Path | None:
+    out = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
+    if out.returncode != 0:
+        return None
+    return Path(out.stdout.strip()).resolve()
+
+
+def _existing(path: Path) -> Path:
+    """The path itself or its nearest ancestor that exists, for probing a not-yet-made dir."""
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _is_within(child: Path, parent: Path) -> bool:
+    return child == parent or child.is_relative_to(parent)
+
+
+def find_config(start: Path | None = None) -> Path:
+    here = (start or Path.cwd()).resolve()
+    for candidate in [here, *here.parents]:
+        path = candidate / CONFIG_NAME
+        if path.is_file():
+            return path
+    raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent; run `evalratchet init`")
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    """Read and check the config. Raises ConfigError naming the file and the bad field."""
+    cfg_path = Path(path).expanduser().resolve() if path else find_config()
+    if not cfg_path.is_file():
+        raise ConfigError(f"{cfg_path}: config file not found")
+    try:
+        data = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{cfg_path}: not valid TOML: {exc}") from exc
+    try:
+        cfg = Config.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(describe(str(cfg_path), exc)) from exc
+    cfg._path = cfg_path
+    cfg._repo_root = git_toplevel(cfg_path.parent)
+
+    names = [s.name for s in cfg.suites]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise ConfigError(f"{cfg_path}: suites: duplicate suite name(s) {dupes}")
+
+    boundary = cfg.repo_root or cfg.root
+    records = cfg.records_path
+    if _is_within(records, boundary):
+        raise ConfigError(
+            f"{cfg_path}: project.records_dir: {records} is inside the repository {boundary}; "
+            "it must resolve outside it"
+        )
+    scratch = cfg.scratch_path
+    if scratch is not None:
+        if _is_within(scratch, boundary) or git_toplevel(_existing(scratch)) is not None:
+            raise ConfigError(f"{cfg_path}: seal.scratch_root: {scratch} is inside a repository")
+        if _is_within(records, scratch):
+            raise ConfigError(
+                f"{cfg_path}: project.records_dir: {records} is inside seal.scratch_root"
+            )
+    return cfg

@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "LedgerEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "actual_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actual Usd"
+        },
+        "call_or_trial_id": {
+          "title": "Call Or Trial Id",
+          "type": "string"
+        },
+        "overshoot_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Overshoot Usd"
+        },
+        "reserved_usd": {
+          "minimum": 0,
+          "title": "Reserved Usd",
+          "type": "number"
+        },
+        "state": {
+          "enum": [
+            "reserved",
+            "settled",
+            "overshoot",
+            "refused"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_or_trial_id",
+        "reserved_usd",
+        "state"
+      ],
+      "title": "LedgerEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/LedgerEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+    },
+    "hard_limit_usd": {
+      "minimum": 0,
+      "title": "Hard Limit Usd",
+      "type": "number"
+    },
+    "ledger_id": {
+      "title": "Ledger Id",
+      "type": "string"
+    },
+    "limit_source": {
+      "minLength": 1,
+      "title": "Limit Source",
+      "type": "string"
+    },
+    "round_id": {
+      "title": "Round Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "soft_limit_usd": {
+      "minimum": 0,
+      "title": "Soft Limit Usd",
+      "type": "number"
+    }
+  },
+  "required": [
+    "ledger_id",
+    "round_id",
+    "soft_limit_usd",
+    "hard_limit_usd",
+    "limit_source"
+  ],
+  "title": "BudgetLedger",
+  "type": "object"
+}

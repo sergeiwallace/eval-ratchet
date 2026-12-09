@@ -1,0 +1,382 @@
+"""The seven versioned result records (contract section 5).
+
+Each model forbids unknown fields, so a record carrying, say, transcript content under a new key is
+rejected on load rather than stored.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+SCHEMA_VERSION = 1
+Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+DETAIL_MAX = 500
+TRACE_REF_MAX = 1024
+_TRACE_REF = re.compile(r"^(?:sha256:[0-9a-f]{64}|[^\s\x00]+)$")
+
+NON_PROMOTABLE_VERDICTS = ("revert", "hold-for-confirmation", "waiver-pending")
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = SCHEMA_VERSION
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# EvalCase -------------------------------------------------------------------------------------
+
+
+class Author(Strict):
+    id: str = Field(min_length=1)
+    kind: Literal["human", "agent"]
+    family: str | None = None
+
+    @model_validator(mode="after")
+    def _agent_has_family(self) -> Author:
+        if self.kind == "agent" and not self.family:
+            raise ValueError("an agent author must name its model family")
+        return self
+
+
+class Origin(Strict):
+    type: Literal["bug", "lesson", "held", "escape"]
+    ref: str = Field(min_length=1)
+
+
+class Workspace(Strict):
+    fixture: str | None = None
+    repo: str | None = None
+    commit: str | None = None
+
+    @model_validator(mode="after")
+    def _one_form(self) -> Workspace:
+        if self.fixture is not None and (self.repo is not None or self.commit is not None):
+            raise ValueError("workspace is either {fixture} or {repo, commit}, not both")
+        if self.fixture is None and (self.repo is None or self.commit is None):
+            raise ValueError("workspace needs fixture, or both repo and commit")
+        return self
+
+
+class GraderSpec(Strict):
+    type: str = Field(min_length=1)
+    spec: dict[str, Any] = Field(default_factory=dict)
+    blocking: bool = True
+
+
+class CommandSpec(Strict):
+    argv: list[str] = Field(min_length=1)
+    stdin_file: str | None = None
+    cwd: str | None = None
+    env: list[str] = Field(default_factory=list)
+
+
+class AdversarialResult(Strict):
+    id: str
+    expected_failure: str
+    observed_failure: str | None
+
+
+class TaskValidityReview(Strict):
+    reviewer: str = Field(min_length=1)
+    reviewer_kind: Literal["human", "agent"]
+    reviewer_family: str | None = None
+    rubric_version: str
+    no_unstated_requirements: bool
+    reviewed_at: datetime
+
+
+class Validation(Strict):
+    reference_passes: bool
+    null_fails: bool
+    adversarial_solutions: list[AdversarialResult] = Field(default_factory=list)
+    task_validity_review: TaskValidityReview | None = None
+    validated_at: datetime
+
+
+class EvalCase(Record):
+    case_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    suite: str
+    kind: Literal["capability", "regression"]
+    split: Literal["development", "sealed"]
+    summary_id: str | None = None
+    summary: str = ""
+    runner: str | None = None
+    author: Author
+    origin: Origin
+    prompt: str
+    workspace: Workspace
+    grants: list[str] = Field(default_factory=list)
+    graders: list[GraderSpec] = Field(min_length=1)
+    command: CommandSpec | None = None
+    vocabulary_exempt: list[str] = Field(default_factory=list)
+    validation: Validation | None = None
+
+
+# SuiteRun -------------------------------------------------------------------------------------
+
+
+class SuiteRun(Record):
+    run_id: str
+    suite: str
+    arm: Literal["baseline", "candidate"]
+    plugin_arm: Literal["with", "without"] | None = None
+    split: Literal["development", "sealed"]
+    candidate_dimension: str | None
+    case_set_sha256: Sha256
+    trial_count: int = Field(ge=1)
+    member_record_ids: list[str]
+    normalized_key_sha256: str | None
+    state: Literal["running", "complete", "kept", "reverted", "invalid"]
+    started_at: datetime
+    ended_at: datetime | None = None
+    solved_cases: int = Field(default=0, ge=0)
+    cost_per_solved_case_usd: float | None = Field(default=None, ge=0)
+    wall_seconds_per_solved_case: float | None = Field(default=None, ge=0)
+
+
+# RoundRecord ----------------------------------------------------------------------------------
+
+
+class Dependence(Strict):
+    seed: int | None
+    order_index: int | None
+    host: str | None
+    time_bucket: str | None
+    provider_cache_state: str | None
+    process_id: int | None
+    dependent_group: str | None
+
+
+class ComparabilityKey(Strict):
+    """Every field is required. Null means "not applicable to this runner", never "omitted"."""
+
+    agent_model: str | None
+    effort: str | None
+    harness_commit: str | None
+    context_generation: str | None
+    artifact_digest: str | None
+    grants_digest: Sha256
+    resource_limits: dict[str, Any]
+    judge_id: str | None
+    case_set_sha256: Sha256
+    anchor_set_version: str | None
+    seal_tier: Literal["score", "block"]
+
+
+KEY_FIELDS = tuple(ComparabilityKey.model_fields)
+
+
+ADMISSION_OUTPUT_MAX = 1000
+
+
+class AdmissionReading(Strict):
+    exit_code: int
+    output: str = Field(max_length=ADMISSION_OUTPUT_MAX)
+
+
+class GraderResult(Strict):
+    type: str
+    passed: bool | None
+    blocking: bool
+    detail: str = Field(default="", max_length=DETAIL_MAX)
+    judge_id: str | None = None
+    judge_family: str | None = None
+    pair_id: str | None = None
+    presentation_order: int | None = None
+
+
+class RoundRecord(Record):
+    record_id: str
+    run_id: str
+    arm: Literal["baseline", "candidate"]
+    plugin_arm: Literal["with", "without"] | None = None
+    case_id: str
+    trial: int = Field(ge=1)
+    invocation_id: str
+    writer_id: str | None = None
+    author_family: str | None
+    seal_tier: Literal["score", "block"]
+    dependence: Dependence
+    comparability_key: ComparabilityKey
+    outcome: Literal["pass", "fail", "error"]
+    grader_results: list[GraderResult]
+    trace_ref: str | None
+    cost_usd: float | None = Field(ge=0)
+    wall_seconds: float = Field(ge=0)
+    admission: AdmissionReading | None
+    started_at: datetime
+    ended_at: datetime
+    previous_record_sha256: Sha256
+    record_sha256: Sha256
+    signature: str | None = None
+
+    @field_validator("trace_ref")
+    @classmethod
+    def _trace_ref_is_a_reference(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if len(value) > TRACE_REF_MAX or not _TRACE_REF.match(value):
+            raise ValueError("trace_ref must be a path or a sha256 hash, never content")
+        return value
+
+    @model_validator(mode="after")
+    def _tier_matches_key(self) -> RoundRecord:
+        if self.seal_tier != self.comparability_key.seal_tier:
+            raise ValueError("seal_tier differs from comparability_key.seal_tier")
+        return self
+
+
+# Comparison -----------------------------------------------------------------------------------
+
+
+class CaseCounts(Strict):
+    case_id: str
+    baseline_passes: int = Field(ge=0)
+    baseline_trials: int = Field(ge=0)
+    candidate_passes: int = Field(ge=0)
+    candidate_trials: int = Field(ge=0)
+
+
+class Comparison(Record):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "if": {
+                "properties": {"verdict": {"enum": list(NON_PROMOTABLE_VERDICTS)}},
+                "required": ["verdict"],
+            },
+            "then": {"properties": {"promotable": {"const": False}}},
+        },
+    )
+
+    baseline_run_id: str
+    candidate_run_id: str
+    candidate_dimension: str
+    key_diff: list[str]
+    regressions: list[CaseCounts] = Field(default_factory=list)
+    improvements: list[CaseCounts] = Field(default_factory=list)
+    unchanged: list[CaseCounts] = Field(default_factory=list)
+    changed_not_decisive: list[CaseCounts] = Field(default_factory=list)
+    confirmation_run_ids: list[str] = Field(default_factory=list)
+    verdict: Literal[
+        "keep", "revert", "hold-for-confirmation", "waiver-pending", "keep-with-waiver"
+    ]
+    promotable: bool
+    waiver_ref: str | None = None
+    review_outcome: Literal["upheld", "overturned", "unreviewed"] | None = None
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _non_promotable(self) -> Comparison:
+        if self.promotable and self.verdict in NON_PROMOTABLE_VERDICTS:
+            raise ValueError(f"verdict {self.verdict!r} is never promotable")
+        return self
+
+
+class PromotionRefused(Exception):
+    pass
+
+
+def require_promotable(comparison: Comparison) -> None:
+    """Raise PromotionRefused unless the comparison may promote its candidate."""
+    if comparison.verdict in NON_PROMOTABLE_VERDICTS or not comparison.promotable:
+        raise PromotionRefused(f"verdict {comparison.verdict!r} does not allow promotion")
+
+
+# WaiverRecord, BudgetLedger, JudgeCalibration -------------------------------------------------
+
+
+class WaiverRecord(Record):
+    waiver_id: str
+    baseline_run_id: str
+    candidate_run_id: str
+    case_ids: list[str] = Field(min_length=1)
+    evidence_refs: list[str]
+    scope: str
+    expires_at: datetime
+    authorized_by: str
+    authority_ref: str
+
+
+class LedgerEntry(Strict):
+    call_or_trial_id: str
+    reserved_usd: float = Field(ge=0)
+    actual_usd: float | None = Field(default=None, ge=0)
+    overshoot_usd: float | None = Field(default=None, ge=0)
+    state: Literal["reserved", "settled", "overshoot", "refused"]
+
+
+class BudgetLedger(Record):
+    ledger_id: str
+    round_id: str
+    soft_limit_usd: float = Field(ge=0)
+    hard_limit_usd: float = Field(ge=0)
+    limit_source: str = Field(min_length=1)
+    entries: list[LedgerEntry] = Field(default_factory=list)
+
+
+class JudgeCalibration(Record):
+    judge_id: str
+    label_set_sha256: Sha256
+    tp: int = Field(ge=0)
+    fp: int = Field(ge=0)
+    tn: int = Field(ge=0)
+    fn: int = Field(ge=0)
+    tpr: float | None
+    tnr: float | None
+    gwet_ac1: float | None
+    reviewer_ceiling_ac1: float | None
+    test_retest_ac1: float | None
+    sample_size: int = Field(ge=0)
+    confidence_bounds: dict[str, Any]
+    anchor_set_version: str
+    anchor_pass: bool
+    blocking_policy_ref: str | None
+    measured_at: datetime
+
+
+RECORDS: dict[str, type[Record]] = {
+    "eval_case": EvalCase,
+    "suite_run": SuiteRun,
+    "round_record": RoundRecord,
+    "comparison": Comparison,
+    "waiver_record": WaiverRecord,
+    "budget_ledger": BudgetLedger,
+    "judge_calibration": JudgeCalibration,
+}
+
+
+def canonical_json(data: Any) -> str:
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def record_digest(payload: dict[str, Any]) -> str:
+    """SHA-256 of a record's canonical JSON with record_sha256 and signature omitted."""
+    body = {k: v for k, v in payload.items() if k not in ("record_sha256", "signature")}
+    return sha256_text(canonical_json(body))
+
+
+def json_schema(name: str) -> dict[str, Any]:
+    return RECORDS[name].model_json_schema()

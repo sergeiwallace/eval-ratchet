@@ -1,0 +1,68 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "authority_ref": {
+      "title": "Authority Ref",
+      "type": "string"
+    },
+    "authorized_by": {
+      "title": "Authorized By",
+      "type": "string"
+    },
+    "baseline_run_id": {
+      "title": "Baseline Run Id",
+      "type": "string"
+    },
+    "candidate_run_id": {
+      "title": "Candidate Run Id",
+      "type": "string"
+    },
+    "case_ids": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Case Ids",
+      "type": "array"
+    },
+    "evidence_refs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Refs",
+      "type": "array"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "scope": {
+      "title": "Scope",
+      "type": "string"
+    },
+    "waiver_id": {
+      "title": "Waiver Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "waiver_id",
+    "baseline_run_id",
+    "candidate_run_id",
+    "case_ids",
+    "evidence_refs",
+    "scope",
+    "expires_at",
+    "authorized_by",
+    "authority_ref"
+  ],
+  "title": "WaiverRecord",
+  "type": "object"
+}

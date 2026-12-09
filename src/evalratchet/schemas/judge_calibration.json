@@ -1,0 +1,150 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "anchor_pass": {
+      "title": "Anchor Pass",
+      "type": "boolean"
+    },
+    "anchor_set_version": {
+      "title": "Anchor Set Version",
+      "type": "string"
+    },
+    "blocking_policy_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Blocking Policy Ref"
+    },
+    "confidence_bounds": {
+      "additionalProperties": true,
+      "title": "Confidence Bounds",
+      "type": "object"
+    },
+    "fn": {
+      "minimum": 0,
+      "title": "Fn",
+      "type": "integer"
+    },
+    "fp": {
+      "minimum": 0,
+      "title": "Fp",
+      "type": "integer"
+    },
+    "gwet_ac1": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Gwet Ac1"
+    },
+    "judge_id": {
+      "title": "Judge Id",
+      "type": "string"
+    },
+    "label_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Label Set Sha256",
+      "type": "string"
+    },
+    "measured_at": {
+      "format": "date-time",
+      "title": "Measured At",
+      "type": "string"
+    },
+    "reviewer_ceiling_ac1": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Reviewer Ceiling Ac1"
+    },
+    "sample_size": {
+      "minimum": 0,
+      "title": "Sample Size",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "test_retest_ac1": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Test Retest Ac1"
+    },
+    "tn": {
+      "minimum": 0,
+      "title": "Tn",
+      "type": "integer"
+    },
+    "tnr": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Tnr"
+    },
+    "tp": {
+      "minimum": 0,
+      "title": "Tp",
+      "type": "integer"
+    },
+    "tpr": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Tpr"
+    }
+  },
+  "required": [
+    "judge_id",
+    "label_set_sha256",
+    "tp",
+    "fp",
+    "tn",
+    "fn",
+    "tpr",
+    "tnr",
+    "gwet_ac1",
+    "reviewer_ceiling_ac1",
+    "test_retest_ac1",
+    "sample_size",
+    "confidence_bounds",
+    "anchor_set_version",
+    "anchor_pass",
+    "blocking_policy_ref",
+    "measured_at"
+  ],
+  "title": "JudgeCalibration",
+  "type": "object"
+}
