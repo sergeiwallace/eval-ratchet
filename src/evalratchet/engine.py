@@ -311,8 +311,13 @@ def _run_sealed(
 
 
 def _with_store(protected: Protected, seals: SealStore) -> Protected:
-    """The trial's protected paths plus the run's templates: no trial reads or writes those."""
-    return Protected(write=protected.write + seals.paths, read=protected.read + seals.paths)
+    """The trial's protected paths plus the run's templates, which no trial may read.
+
+    Unreadable covers every mount that exposes them, writable ones included. They stay out of
+    the write set, which `refuse_hard_links` walks file by file on every `rw_paths` trial; a
+    template is made in this run, so no hard link into it can predate the trial.
+    """
+    return Protected(write=protected.write, read=protected.read + seals.paths)
 
 
 def comparability_key(
