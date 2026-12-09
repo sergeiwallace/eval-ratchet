@@ -125,47 +125,75 @@ def _system(path: Path) -> bool:
     return any(path.is_relative_to(d) for d in (*SYSTEM_RO, *MERGED_USR))
 
 
-def _interpreter_prefix(directory: Path) -> bool:
-    """An interpreter's own installation: a standard library or a venv."""
-    return (directory / "pyvenv.cfg").is_file() or any(directory.glob("lib/python3.*/os.py"))
+def forbidden(protected: Protected | None) -> tuple[Path, ...]:
+    """Every protected path, write or read: no installation mount may hold one."""
+    return () if protected is None else (*protected.write, *protected.read)
 
 
-def _venv_base(prefix: Path) -> Path | None:
-    """The installation a venv's `pyvenv.cfg` names as its `home`, when that is a stdlib prefix."""
+def _regular(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
+def _stdlib_prefix(directory: Path) -> bool:
+    """A standard library installation: `lib/python3.N/os.py` is a regular file, not a link."""
+    return any(_regular(p) for p in directory.glob("lib/python3.*/os.py"))
+
+
+def _venv_home(prefix: Path) -> Path | None:
+    """The `home` of a venv: its `pyvenv.cfg` is a regular file naming exactly one absolute one."""
+    cfg = prefix / "pyvenv.cfg"
+    if not _regular(cfg):
+        return None
     try:
-        lines = (prefix / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+        lines = cfg.read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
-    for line in lines:
-        key, sep, value = line.partition("=")
-        if sep and key.strip() == "home":
-            base = Path(os.path.abspath(value.strip())).parent
-            if not (base / "pyvenv.cfg").exists() and _interpreter_prefix(base):
-                return base
-    return None
+    pairs = (line.partition("=") for line in lines)
+    homes = [value.strip() for key, sep, value in pairs if sep and key.strip() == "home"]
+    if len(homes) != 1 or not Path(homes[0]).is_absolute():
+        return None
+    return Path(os.path.normpath(homes[0]))
 
 
-def visible_at(path: Path, directory: bool = False, install: bool = False) -> list[Mount]:
+def _widenable(prefix: Path, forbid: tuple[Path, ...]) -> bool:
+    """A prefix may be mounted whole only when it holds neither the user's home nor a forbidden
+    path (the record store, a sealed case, any protected target)."""
+    real = prefix.resolve()
+    return not any(p.resolve().is_relative_to(real) for p in (Path.home(), *forbid))
+
+
+def _venv_base(home: Path, forbid: tuple[Path, ...]) -> Path | None:
+    """The base installation a venv's `home` names, when that is a widenable stdlib prefix."""
+    base = home.parent
+    return base if _stdlib_prefix(base) and _widenable(base, forbid) else None
+
+
+def visible_at(
+    path: Path, directory: bool = False, install: bool = False, forbid: tuple[Path, ...] = ()
+) -> list[Mount]:
     """Read-only mounts that make path usable inside the sandbox under the name it has here.
 
     A directory is mounted from its real location at its own name. For a file, the directory of
     each hop of its symlink chain is, so an executable reached through links (a venv's python, a
     launcher in ~/.local/bin) runs under the same name. With `install`, a hop in a `bin`
     directory brings the installation above it only when that directory is an interpreter prefix
-    (it holds `lib/python3.N/os.py` or a `pyvenv.cfg`), which the interpreter needs for its
-    libraries; a venv also brings the base installation its `home` names. Any other `bin` (a
-    home-level `~/.local/bin`) is mounted alone. System directories are already mounted.
+    (`lib/python3.N/os.py` is a regular file, or a regular `pyvenv.cfg` names one absolute
+    `home`) that holds neither the user's home nor any `forbid` path; a venv also brings the base
+    installation its `home` names, under the same test. Any other `bin` (a home-level
+    `~/.local/bin`) is mounted alone. System directories are already mounted.
     """
     mounts: list[Mount] = []
     hop = Path(os.path.abspath(path))
     for _ in range(40):
         target = hop if directory else hop.parent
-        bin_dir = install and not directory and target.name == "bin"
-        if bin_dir and _interpreter_prefix(target.parent):
-            target = target.parent
-            base = _venv_base(target)
-            if base is not None and not _system(base):
-                mounts.append(Mount(base.resolve(), base))
+        if install and not directory and target.name == "bin":
+            prefix = target.parent
+            home = _venv_home(prefix)
+            if (home is not None or _stdlib_prefix(prefix)) and _widenable(prefix, forbid):
+                target = prefix
+                base = _venv_base(home, forbid) if home is not None else None
+                if base is not None and not _system(base):
+                    mounts.append(Mount(base.resolve(), base))
         if not _system(target) and target.exists():
             mounts.append(Mount(target.resolve(), target))
         if directory or not hop.is_symlink():

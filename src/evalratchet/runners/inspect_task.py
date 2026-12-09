@@ -198,9 +198,10 @@ class InspectRunner:
         ro: list[sandbox.Mount] = []
         for prefix in dict.fromkeys((sys.prefix, sys.base_prefix, sys.exec_prefix)):
             ro += sandbox.visible_at(Path(prefix), directory=True)
+        forbid = sandbox.forbidden(ws.protected)
         for exe in (sys.executable, shutil.which(executable)):
             if exe:
-                ro += sandbox.visible_at(Path(exe), install=True)
+                ro += sandbox.visible_at(Path(exe), install=True, forbid=forbid)
         files = [task_file] if task_file is not None else []
         if self.settings.model_cost_config:
             files.append(Path(expand_home(self.settings.model_cost_config)))

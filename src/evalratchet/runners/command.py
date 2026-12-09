@@ -94,10 +94,11 @@ def jail(settings: CommandSettings, workspace: TrialWorkspace, cwd: Path, names:
          path: str | None) -> sandbox.Jail:  # fmt: skip
     """The trial sandbox: clone, HOME and rw_paths writable; executables and ro_paths read-only."""
     ro: list[sandbox.Mount] = []
+    forbid = sandbox.forbidden(workspace.protected)
     for name in names:
         found = shutil.which(name, path=path)
         if found is not None:
-            ro += sandbox.visible_at(Path(found), install=True)
+            ro += sandbox.visible_at(Path(found), install=True, forbid=forbid)
     for raw in settings.ro_paths:
         extra = home_path(raw)
         ro += sandbox.visible_at(extra, directory=extra.is_dir())
