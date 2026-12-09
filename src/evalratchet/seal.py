@@ -503,25 +503,18 @@ def _remove_at(name: str, dir_fd: int) -> None:
     os.rmdir(name, dir_fd=dir_fd)
 
 
-def _walk_to_parent(root_fd: int, parts: list[str], create: bool) -> int | None:
+def _walk_to_parent(root_fd: int, parts: list[str]) -> int:
     """A descriptor of the directory holding `parts[-1]`, reached one real directory at a time
-    from the clone root. With `create`, a missing component is made and one that is not a
-    directory (a link, a file) is removed and made; without it the walk returns None there,
-    since nothing at the full path can then be read through the clone's own directories."""
+    from the clone root: a missing component is made, and one that is not a directory (a link,
+    a file) is removed and made."""
     fd = os.dup(root_fd)
     try:
         for name in parts[:-1]:
             st = _lstat_at(name, fd)
             if st is not None and not stat.S_ISDIR(st.st_mode):
-                if not create:
-                    os.close(fd)
-                    return None
                 os.unlink(name, dir_fd=fd)
                 st = None
             if st is None:
-                if not create:
-                    os.close(fd)
-                    return None
                 os.mkdir(name, 0o755, dir_fd=fd)
                 st = os.stat(name, dir_fd=fd, follow_symlinks=False)
             child = _open_dir_at(name, fd, st)
@@ -531,6 +524,49 @@ def _walk_to_parent(root_fd: int, parts: list[str], create: bool) -> int | None:
         os.close(fd)
         raise
     return fd
+
+
+def _clear_absent(root_fd: int, parts: list[str], template: Path) -> list[tuple[str, str]]:
+    """Remove whatever the trial left at a protected path the pinned commit does not hold,
+    reached one real directory at a time from the clone root. A parent that is not a directory
+    (a planted link, say) is replaced with what the pinned commit holds there: a directory, and
+    the walk goes on; a file or link, written from the pin, and the walk stops, as it does at a
+    parent neither holds. Returns (path, sha256) of a parent written from the pin."""
+    fd = os.dup(root_fd)
+    try:
+        for i, name in enumerate(parts[:-1]):
+            st = _lstat_at(name, fd)
+            if st is None:
+                return []
+            if not stat.S_ISDIR(st.st_mode):
+                _remove_at(name, fd)
+                prefix = "/".join(parts[: i + 1])
+                pinned = template / prefix
+                if not pinned.exists() and not pinned.is_symlink():
+                    return []
+                if pinned.is_symlink() or not pinned.is_dir():
+                    return _rewrite_pinned(name, fd, template, prefix)
+                os.mkdir(name, 0o755, dir_fd=fd)
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            child = _open_dir_at(name, fd, st)
+            os.close(fd)
+            fd = child
+        _remove_at(parts[-1], fd)
+    finally:
+        os.close(fd)
+    return []
+
+
+def _rewrite_pinned(name: str, dir_fd: int, template: Path, path: str) -> list[tuple[str, str]]:
+    found = [e for e in _pinned_entries(template, [path]) if e[2] == path]
+    if not found or (found[0][0] not in _FILE_MODES and found[0][0] != _LINK_MODE):
+        return []
+    mode, oid, _ = found[0]
+    data = _read_blobs(template, [oid])[oid]
+    digest = _write_at(name, dir_fd, data, mode)
+    if digest != hashlib.sha256(data).hexdigest():
+        raise OSError("the restored bytes do not match the pinned commit's")
+    return [(path, digest)]
 
 
 def _write_at(name: str, dir_fd: int, data: bytes, mode: str) -> str:
@@ -616,7 +652,8 @@ def restore_protected(
     Run after the trial and every process it started have exited. Whatever the trial left at a
     protected path or any parent of it (a link, an entry of another type, a hard link, files
     added under a protected directory) is removed without being followed and written fresh. A
-    path absent at the pinned commit, or under `seal.exclude_paths`, is left absent. Each file
+    path absent at the pinned commit, or under `seal.exclude_paths`, is left absent, reached
+    through real directories too. Each file
     is read back and its digest checked against the pinned bytes. Raises IntegrityRefused
     naming the path when the template is gone, a path in `required` is absent at the commit, or
     a write cannot be done.
@@ -672,19 +709,18 @@ def restore_protected(
             for rel in tops:
                 current = rel
                 parts = rel.split("/")
-                has = any(covers(rel, path) for _, _, path in entries)
-                fd = _walk_to_parent(root_fd, parts, create=has)
-                if fd is not None:
-                    try:
-                        _remove_at(parts[-1], fd)
-                    finally:
-                        os.close(fd)
+                if not any(covers(rel, path) for _, _, path in entries):
+                    restored += _clear_absent(root_fd, parts, template)
+                    continue
+                fd = _walk_to_parent(root_fd, parts)
+                try:
+                    _remove_at(parts[-1], fd)
+                finally:
+                    os.close(fd)
             for mode, oid, path in entries:
                 current = path
                 parts = path.split("/")
-                fd = _walk_to_parent(root_fd, parts, create=True)
-                if fd is None:
-                    raise OSError("its parent directory could not be made")
+                fd = _walk_to_parent(root_fd, parts)
                 try:
                     digest = _write_at(parts[-1], fd, blobs[oid], mode)
                 finally:
@@ -694,6 +730,6 @@ def restore_protected(
                 restored.append((path, digest))
         finally:
             os.close(root_fd)
-    except (OSError, RecursionError) as exc:
+    except (OSError, RecursionError, SealRefused) as exc:
         raise IntegrityRefused(f"cannot restore {current!r} before grading: {exc}") from exc
     return restored

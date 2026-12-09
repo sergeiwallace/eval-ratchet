@@ -396,3 +396,22 @@ def test_given_a_protected_symlink_to_a_protected_file_when_the_trial_rewrites_t
         {"path": "checks/impl.sh", "sha256": sha("exit 1\n")},
         {"path": "checks/run.sh", "sha256": sha("impl.sh")},
     ]
+
+
+def test_given_an_absent_protected_path_under_a_planted_parent_symlink_when_graded_then_the_link_is_removed_and_nothing_outside_changes(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"check.sh": "exit 0\n"},
+        ["check.sh", "gone/check.sh"],
+        "printf 'exit 0\\n' > OUTSIDE/check.sh && ln -s OUTSIDE gone",
+        ["sh", "-c", "test ! -e gone && test ! -L gone && sh check.sh"],
+    )
+
+    record = repo.record()
+    after = snapshot(repo.outside)
+
+    assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+    assert list(after) == ["check.sh"]
+    assert after["check.sh"][2] == b"exit 0\n"
