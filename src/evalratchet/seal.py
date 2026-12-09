@@ -29,6 +29,7 @@ _FULL_SHA = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 TRIAL_DIR_PATTERN = "w-xxxxxxxx"
 CLONE_DIR = "repo"
 HOME_DIR = "home"
+PARALLEL_CHECKOUT = "checkout.workers=0"  # one worker per core: halves writing a large tree
 FIXTURE_IDENTITY = {
     "GIT_AUTHOR_NAME": "w",
     "GIT_AUTHOR_EMAIL": "w@example.invalid",
@@ -234,7 +235,7 @@ def _copy_template(src: Path, dest: Path) -> None:
         shutil.copytree(src / ".git", dest / ".git", symlinks=True)
     except OSError as exc:
         raise SealRefused(f"copying the sealed template failed: {exc}") from exc
-    git(dest, "checkout-index", "--all", "--index", "--quiet")
+    git(dest, "-c", PARALLEL_CHECKOUT, "checkout-index", "--all", "--index", "--quiet")
 
 
 @dataclass(frozen=True)
@@ -297,7 +298,8 @@ class SealStore:
             git(clone, "init", "-q")
             git(clone, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head",
                 source, commit)  # fmt: skip
-            git(clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", commit)
+            git(clone, "-c", PARALLEL_CHECKOUT, "-c", "advice.detachedHead=false", "checkout", "-q",
+                "--detach", commit)  # fmt: skip
             purged = _purge_excluded(clone, exclude_paths)
             verify_isolation(clone, commit, purged)
         except BaseException:
