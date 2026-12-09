@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from evalratchet import plugins
+from evalratchet.seal import HOME_DIR
 from tests.agents import (
     CRED_TEXT,
     KEY_VALUE,
@@ -188,7 +189,8 @@ def test_given_a_trial_when_its_settings_are_written_then_file_tools_are_denied_
     assert code == 0, data
     (shown,) = probe(tmp_path)["shell"]
     deny = json.loads(shown["out"])["permissions"]["deny"]
-    assert any(r.startswith("Read(//") and r.endswith("/home/cred/**)") for r in deny)
+    suffix = f"/{HOME_DIR}/cred/**)"  # the credential, mounted under the trial HOME
+    assert any(r.startswith("Read(//") and r.endswith(suffix) for r in deny)
     assert "Read(//proc/**)" in deny
 
 
