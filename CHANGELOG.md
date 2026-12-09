@@ -37,6 +37,8 @@
   share one template the same way.
 - A bubblewrap namespace probe that does not finish (a heavily loaded host) now refuses the
   round as a host refusal (exit 2) instead of failing with an internal error.
+- Fixture commits and the sealed clone's init and checkout no longer read the user's global git
+  config, so the host's hooks and init template never run in or land in a trial clone.
 
 ## 0.2.0 (2026-12-09)
 
