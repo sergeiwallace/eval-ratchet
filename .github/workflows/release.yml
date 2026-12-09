@@ -1,0 +1,68 @@
+name: release
+
+# A pushed tag vX.Y.Z becomes a GitHub Release once the tag matches the package version and the
+# tagged commit passes the whole ci workflow. Nothing is published to a package registry.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Fails when the tag is not `v` plus __version__ or CHANGELOG.md has no section for it.
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the tag against the package version and read its changelog section
+        run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" > release-notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # The ci gate on the tagged commit; its package job builds, smoke-tests and uploads `dist`.
+  gate:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  # The only job that can write: it runs only when check and every gate job passed.
+  release:
+    needs: [check, gate]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: notes
+      - name: Check the built files carry the tag's version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test -f "dist/evalratchet-${version}-py3-none-any.whl"
+          test -f "dist/evalratchet-${version}.tar.gz"
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          "dist/evalratchet-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+          "dist/evalratchet-${GITHUB_REF_NAME#v}.tar.gz"
+          --repo "$GITHUB_REPOSITORY"
+          --title "$GITHUB_REF_NAME"
+          --notes-file notes/release-notes.md
+          --verify-tag

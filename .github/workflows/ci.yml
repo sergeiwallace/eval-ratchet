@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release workflow calls this one on the tagged commit, so a release passes the same gate.
+  workflow_call:
 
 permissions:
   contents: read
@@ -15,8 +17,10 @@ jobs:
     # namespace bwrap needs, so every sandboxed trial would refuse there.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
       - name: Configure git identity for test repositories
@@ -36,8 +40,10 @@ jobs:
   core:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.11"
       - name: Configure git identity for test repositories
@@ -48,3 +54,36 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
       - run: uv sync
       - run: uv run pytest
+
+  # The release files: built once, smoke-tested as a user installs them, and kept as the `dist`
+  # artifact the release workflow attaches to its GitHub Release.
+  package:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.12"
+      - name: Install bubblewrap for the example suite's sandboxed trials
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+      - name: Build the sdist and wheel
+        run: uv build --out-dir dist
+      - name: Smoke-test the wheel from a fresh venv in an empty directory
+        # A fresh HOME holds the init template's records_dir and has no git identity.
+        env:
+          HOME: ${{ runner.temp }}/smoke-home
+        run: |
+          mkdir -p "$HOME" "$RUNNER_TEMP/smoke"
+          uv venv "$RUNNER_TEMP/smoke-venv"
+          uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke-venv/bin/evalratchet" init
+          "$RUNNER_TEMP/smoke-venv/bin/evalratchet" run --suite example
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
