@@ -212,20 +212,20 @@ class InspectRunner:
         def missing(detail: str, launch_state: str = "error") -> dict[int, Epoch]:
             return {
                 e: Epoch(
-                    launch_state,
-                    False,
-                    {},
-                    None,
-                    detail,
-                    None,
-                    {},
-                    [],
-                    pid,
-                    code,
-                    art,
-                    started,
-                    ended,
-                )  # fmt: skip
+                    state=launch_state,
+                    passed=False,
+                    scores={},
+                    sample=None,
+                    detail=detail,
+                    cost_usd=None,
+                    tokens={},
+                    tool_calls=[],
+                    pid=pid,
+                    exit_code=code,
+                    launch_dir=art,
+                    started_at=started,
+                    ended_at=ended,
+                )
                 for e in range(1, epochs + 1)
             }
 

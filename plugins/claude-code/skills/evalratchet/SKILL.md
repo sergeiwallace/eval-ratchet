@@ -38,7 +38,7 @@ Call `report` with the run id (CLI: `evalratchet report RUN_ID --json`). Each en
 has `passes` of `trials` and either a one-sided `failure_rate_upper_bound` at `confidence`, or
 the label `correlated` with the reasons its trials were not independent. State the bound with
 any claim about a case: "3/3 passed" alone overstates what three trials show. A correlated case
-has no nominal bound; say so rather than quoting one.
+has no nominal bound; report the label and its reasons.
 
 ## 4. Verify a run
 
