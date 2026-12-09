@@ -233,6 +233,24 @@ def compare(
 
 
 @app.command()
+def rounds(config: ConfigOpt = None, as_json: JsonOpt = False) -> None:
+    """Count the useful rounds; the nightly job needs two."""
+    _execute(as_json, lambda: commands.rounds(_load(config)))
+
+
+@app.command("mark-useful")
+def mark_useful(
+    comparison_id: Annotated[str, typer.Argument(help="The round's comparison id.")],
+    by: Annotated[str, typer.Option("--by", help="A human listed in [waivers] authorities.")],
+    reason: Annotated[str, typer.Option("--reason", help="The decision this round informed.")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record that a round informed a decision, so it counts as useful."""
+    _execute(as_json, lambda: commands.mark_useful(_load(config), comparison_id, by, reason))
+
+
+@app.command()
 def verify(
     run_id: Annotated[str, typer.Argument(help="The run id.")],
     rerun: Annotated[bool, typer.Option("--rerun", help="Re-execute from pinned commits.")] = False,

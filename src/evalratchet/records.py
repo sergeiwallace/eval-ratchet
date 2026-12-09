@@ -352,6 +352,12 @@ class Comparison(Record):
     waiver_problems: list[str] = Field(default_factory=list)
     negative_control: NegativeControl | None = None
     ablation: list[AblationEntry] | None = None  # null: no ablation applies
+    # A round is useful when it surfaced a confirmed regression or improvement, here or in its
+    # negative control, or a listed human recorded that it informed a decision.
+    useful: bool = False
+    marked_useful_by: str | None = None
+    marked_useful_at: datetime | None = None
+    marked_useful_reason: str | None = None
 
     @model_validator(mode="after")
     def _non_promotable(self) -> Comparison:

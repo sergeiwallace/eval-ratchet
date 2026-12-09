@@ -172,6 +172,26 @@ def compare(
     return data, compare_text(data), VERDICT_EXIT[cmp.verdict]
 
 
+def rounds(cfg: Config) -> Outcome:
+    """The useful-round count that gates the nightly job (design T-2.3)."""
+    from evalratchet.rounds import useful_rounds
+
+    data = useful_rounds(cfg)
+    state = "allowed" if data["nightly_allowed"] else "not allowed"
+    text = (
+        f"{data['useful']} of {data['rounds']} round(s) useful; nightly job {state} "
+        f"(needs {data['required']})"
+    )
+    return data, text, EXIT_OK
+
+
+def mark_useful(cfg: Config, comparison_id: str, by: str, reason: str) -> Outcome:
+    from evalratchet.rounds import mark_useful as mark
+
+    cmp = mark(cfg, comparison_id, by, reason)
+    return cmp.model_dump(mode="json"), f"{comparison_id}: marked useful by {by}", EXIT_OK
+
+
 def verify(cfg: Config, run_id: str, rerun: bool = False) -> Outcome:
     from evalratchet.engine import verify_run
 

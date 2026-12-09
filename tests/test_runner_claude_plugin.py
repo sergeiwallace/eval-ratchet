@@ -213,6 +213,8 @@ def test_given_a_plugin_run_when_compared_with_its_no_plugin_arm_then_the_delta_
     }
     without_conf, with_conf = confirmed["confirmation_run_ids"]
     assert without_conf == f"{with_conf}-without"
+    rounds = json.loads(cli("rounds", "--config", str(cfg), "--json").stdout)
+    assert (rounds["rounds"], rounds["useful"]) == (0, 0)
 
 
 def test_given_a_paid_plugin_grader_when_the_case_loads_then_it_is_refused(

@@ -26,8 +26,9 @@ from evalratchet.commands import Outcome
 
 INSTRUCTIONS = (
     "evalratchet runs a repository's recorded agent eval suites and keeps hash-chained records. "
-    "Call validate before run_suite, report to read a run's pass counts and bounds, and verify "
-    "to check its record chain."
+    "Call validate before run_suite, report to read a run's pass counts and bounds, compare to "
+    "keep or revert a candidate run against its baseline, rounds to count the useful rounds, "
+    "and verify to check a run's record chain."
 )
 
 
@@ -99,6 +100,15 @@ def build_server(config: Path | None = None) -> MCPServer:
         baseline_run_id: str, candidate_run_id: str, confirm: bool = False
     ) -> CallToolResult:
         return _result(lambda: commands.compare(load(), baseline_run_id, candidate_run_id, confirm))
+
+    @server.tool(
+        description=(
+            "Count the useful rounds (a confirmed regression or improvement, or a human's mark) "
+            "and say whether the nightly job may be enabled; it needs two."
+        )
+    )
+    def rounds() -> CallToolResult:
+        return _result(lambda: commands.rounds(load()))
 
     @server.tool(description="Recompute a run's hash chain; an error names the first break.")
     def verify(run_id: str) -> CallToolResult:

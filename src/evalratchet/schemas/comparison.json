@@ -273,6 +273,43 @@
       "title": "Key Diff",
       "type": "array"
     },
+    "marked_useful_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Marked Useful At"
+    },
+    "marked_useful_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Marked Useful By"
+    },
+    "marked_useful_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Marked Useful Reason"
+    },
     "negative_control": {
       "anyOf": [
         {
@@ -372,6 +409,11 @@
       },
       "title": "Unchanged",
       "type": "array"
+    },
+    "useful": {
+      "default": false,
+      "title": "Useful",
+      "type": "boolean"
     },
     "verdict": {
       "enum": [

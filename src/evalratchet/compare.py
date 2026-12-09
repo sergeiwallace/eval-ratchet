@@ -60,6 +60,8 @@ VERDICT_EXIT = {
 }
 RUN_STATE = {"keep": "kept", "keep-with-waiver": "kept", "revert": "reverted"}
 RUN_FIELDS = ("suite", "split", "case_set_sha256", "trial_count", "plugin_arm")
+MARK_FIELDS = ("marked_useful_by", "marked_useful_at", "marked_useful_reason")
+NIGHTLY_USEFUL_ROUNDS = 2
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
@@ -497,7 +499,7 @@ def _carry_review(store: Store, cid: str) -> dict[str, Any]:
         old = Comparison.model_validate_json(path.read_text(encoding="utf-8"))
     except ValueError:
         return {}
-    return old.model_dump(include={"review_outcome", "reviewed_by", "reviewed_at"})
+    return old.model_dump(include={"review_outcome", "reviewed_by", "reviewed_at", *MARK_FIELDS})
 
 
 def _write_verdict(store: Store, cmp: Comparison, cand: SuiteRun) -> None:
@@ -638,6 +640,13 @@ def _assess(
             run_ids=[control.baseline_run_id, control.candidate_run_id],
             verdict=control.verdict,
         )
+    carried = _carry_review(store, cid)
+    surfaced = any(c.status == "confirmed" for c in [*lists["regressions"], *lists["improvements"]])
+    useful = (
+        surfaced
+        or (control is not None and control.useful)
+        or bool(carried.get("marked_useful_by"))
+    )
     cmp = Comparison(
         comparison_id=cid,
         baseline_run_id=base.run.run_id,
@@ -654,8 +663,9 @@ def _assess(
         confirmation_run_ids=[a.run.run_id for a in confirmation] if confirmation else [],
         negative_control=control_entry,
         compared_at=datetime.now(UTC),
+        useful=useful,
         **lists,
-        **_carry_review(store, cid),
+        **carried,
     )
     return cmp, suspected(lists)
 
