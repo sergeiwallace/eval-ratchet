@@ -6,6 +6,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from evalratchet.records import Comparison, PromotionRefused, require_promotable
+from tests.helpers import cli
 from tests.runs import Project, compare, compare_project, fixture_run
 
 CONTROL = '\n[[suites]]\nname = "ctl"\ntrials = 2\n'
@@ -70,27 +74,44 @@ def test_given_a_suite_naming_a_negative_control_when_the_candidate_has_no_contr
     assert store.read_suite_run("cand").state == "complete"
 
 
-def ablation_project(tmp_path: Path) -> tuple[Project, str, str]:
-    """A candidate with two clauses: one fixes case `b`, the other only adds a comment to `a`."""
+def ablation_project(
+    tmp_path: Path, control: bool = False
+) -> tuple[Project, str, str, dict[str, str]]:
+    """A candidate with two clauses: one fixes case `b`, the other only adds a comment to `a`.
+
+    Returns the project, the baseline and candidate run ids, and the commits by name; with
+    `control`, suite `ctl` is the negative control and has its own baseline."""
     cases = {("s", "a"): "a.sh", ("s", "b"): "b.sh"}
-    p = Project(tmp_path, cases=cases)
-    base = p.commit("exit 1\n", name="b.sh")
-    without_fix = p.commit("exit 0\n# note\n", name="a.sh")
-    candidate = p.commit("exit 0\n", name="b.sh")
-    without_note = p.commit("exit 0\n", name="a.sh")
+    if control:
+        cases[("ctl", "unrelated")] = "other.sh"
+        p = Project(tmp_path, extra=CONTROL, cases=cases, suite_extra='negative_control = "ctl"')
+    else:
+        p = Project(tmp_path, cases=cases)
+    commits = {"base": p.commit("exit 1\n", name="b.sh")}
+    commits["without_fix"] = p.commit("exit 0\n# note\n", name="a.sh")
+    commits["candidate"] = p.commit("exit 0\n", name="b.sh")
+    commits["without_note"] = p.commit("exit 0\n", name="a.sh")
     clauses = (
-        f'\n[ablation]\nclauses = [{{ id = "fix-b", without = "{without_fix}" }}, '
-        f'{{ id = "note", without = "{without_note}" }}]\n'
+        f'\n[ablation]\nclauses = [{{ id = "fix-b", without = "{commits["without_fix"]}" }}, '
+        f'{{ id = "note", without = "{commits["without_note"]}" }}]\n'
     )
     with p.cfg.open("a", encoding="utf-8") as fh:
         fh.write(clauses)
-    return p, p.run("baseline", base, trials=2), p.run("candidate", candidate, trials=2)
+    if control:
+        p.run("baseline", commits["base"], suite="ctl", trials=2)
+    base = p.run("baseline", commits["base"], trials=2)
+    return p, base, p.run("candidate", commits["candidate"], trials=2), commits
+
+
+def name_reduced(p: Project, value: str) -> None:
+    with p.cfg.open("a", encoding="utf-8") as fh:
+        fh.write(f'reduced = "{value}"\n')  # [ablation] is the config's last table
 
 
 def test_given_a_kept_candidate_with_two_clauses_when_compared_with_confirm_then_a_leave_one_out_run_per_clause_names_the_dead_one(
     tmp_path: Path,
 ) -> None:
-    p, base, cand = ablation_project(tmp_path)
+    p, base, cand, _ = ablation_project(tmp_path)
     code, data = compare(p.cfg, base, cand)
     assert (code, data["verdict"]) == (0, "keep")
     assert [(e["clause_id"], e["run_id"]) for e in data["ablation"]] == [
@@ -99,7 +120,7 @@ def test_given_a_kept_candidate_with_two_clauses_when_compared_with_confirm_then
     ]
 
     code, data = compare(p.cfg, base, cand, "--confirm")
-    assert (code, data["verdict"]) == (0, "keep")
+    assert (code, data["verdict"]) == (3, "keep-provisional")
     entries = {e["clause_id"]: e for e in data["ablation"]}
     assert (entries["fix-b"]["verdict_changed"], entries["fix-b"]["changed_case_ids"]) == (
         True,
@@ -111,10 +132,77 @@ def test_given_a_kept_candidate_with_two_clauses_when_compared_with_confirm_then
         ("ablation", "fix-b", 2),
         ("ablation", "note", 2),
     ]
-    assert p.store.read_suite_run(cand).state == "kept"
 
     _, again = compare(p.cfg, base, cand)
     assert again["ablation"] == data["ablation"]
+
+
+def test_given_a_keep_with_a_dead_clause_and_no_reduced_candidate_when_confirmed_then_it_is_provisional_never_promotable_and_the_report_names_what_is_missing(
+    tmp_path: Path,
+) -> None:
+    p, base, cand, _ = ablation_project(tmp_path)
+    code, data = compare(p.cfg, base, cand, "--confirm")
+    assert (code, data["verdict"], data["promotable"]) == (3, "keep-provisional", False)
+    assert data["reduction"] == {
+        "dead_clause_ids": ["note"],
+        "value": None,
+        "run_id": None,
+        "comparison_id": None,
+        "verdict": None,
+    }
+    assert p.store.read_suite_run(cand).state == "complete"
+    stored = Comparison.model_validate_json(p.store.comparison_path(f"{base}__{cand}").read_text())
+    with pytest.raises(PromotionRefused, match="keep-provisional"):
+        require_promotable(stored)
+    _, later = compare(p.cfg, "latest", p.run("candidate", p.commit("exit 0\n# x\n"), trials=2))
+    assert later["baseline_run_id"] == base
+
+    text = cli("report", "--compare", f"{base}__{cand}", "--format", "markdown", "--config", str(p.cfg)).stdout  # fmt: skip
+    assert "Promotable: no." in text
+    assert "Dead clauses: `note`." in text
+    assert "`[ablation] reduced` names no candidate without the dead clauses" in text
+
+
+def test_given_a_named_reduced_candidate_when_it_keeps_against_the_same_baseline_and_negative_control_then_the_keep_is_final(
+    tmp_path: Path,
+) -> None:
+    p, base, cand, commits = ablation_project(tmp_path, control=True)
+    name_reduced(p, commits["without_note"])
+    code, data = compare(p.cfg, base, cand, "--confirm")
+    assert (code, data["verdict"], data["promotable"]) == (0, "keep", True)
+    reduction = data["reduction"]
+    assert (reduction["dead_clause_ids"], reduction["verdict"]) == (["note"], "keep")
+    reduced = p.store.read_suite_run(reduction["run_id"])
+    assert (reduced.reduction_of, reduced.purpose, reduced.arm) == (
+        f"{base}__{cand}",
+        "round",
+        "candidate",
+    )
+    assert {r.comparability_key.harness_commit for r in p.store.read_records(reduced.run_id)} == {
+        commits["without_note"]
+    }
+    assert reduction["comparison_id"] == f"{base}__{reduced.run_id}"
+    reduced_cmp = Comparison.model_validate_json(
+        p.store.comparison_path(reduction["comparison_id"]).read_text()
+    )
+    assert reduced_cmp.negative_control is not None
+    assert reduced_cmp.ablation is None
+    assert p.store.read_suite_run(cand).state == "kept"
+    require_promotable(Comparison.model_validate(data))
+
+    _, again = compare(p.cfg, base, cand)
+    assert (again["verdict"], again["reduction"]) == ("keep", reduction)
+
+
+def test_given_a_reduced_candidate_that_regresses_when_confirmed_then_the_keep_stays_provisional(
+    tmp_path: Path,
+) -> None:
+    p, base, cand, _ = ablation_project(tmp_path)
+    name_reduced(p, p.commit("exit 1\n", name="a.sh"))
+    code, data = compare(p.cfg, base, cand, "--confirm")
+    assert (code, data["verdict"], data["promotable"]) == (3, "keep-provisional", False)
+    assert data["reduction"]["verdict"] == "revert"
+    assert p.store.read_suite_run(cand).state == "complete"
 
 
 def test_given_fewer_than_two_clauses_or_a_held_verdict_when_compared_then_no_ablation_applies(

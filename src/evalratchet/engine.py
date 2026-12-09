@@ -675,6 +675,39 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
     return [p.run for p in preps]
 
 
+def prepare_round(
+    cfg: Config,
+    suite: str,
+    arm: str = "baseline",
+    candidate_dimension: str | None = None,
+    trials: int | None = None,
+    case_ids: list[str] | None = None,
+    artifact_digest: str | None = None,
+    commit: str | None = None,
+) -> tuple[PreparedRun, PreparedRun | None]:
+    """Prepare a round and, for a candidate of a suite naming a `negative_control`, that suite's
+    candidate arm on the same commit and artifact, at its own trial count. Both are prepared
+    before either starts, so a control that cannot run stops the round before any trial."""
+    prep = prepare_run(
+        cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
+    )
+    control_suite = cfg.suite(suite).negative_control
+    control = None
+    if arm == "candidate" and control_suite:
+        control = prepare_run(
+            cfg, control_suite, arm, candidate_dimension, None, None, artifact_digest, commit
+        )
+        prep.run = prep.run.model_copy(update={"negative_control_run_id": control.run.run_id})
+    return prep, control
+
+
+def execute_round(prep: PreparedRun, control: PreparedRun | None) -> SuiteRun:
+    (run,) = execute_runs([prep])
+    if control is not None:
+        execute_runs([control])
+    return run
+
+
 def run_suite(
     cfg: Config,
     suite: str,
@@ -688,23 +721,13 @@ def run_suite(
     """Run every trial of a suite and return the completed SuiteRun.
 
     A candidate round of a suite that names a `negative_control` suite then runs that suite's
-    candidate arm on the same commit and artifact, at its own trial count. Both are prepared
-    before either starts, so a control that cannot run stops the round before any trial.
+    candidate arm too (`prepare_round`).
     """
-    prep = prepare_run(
-        cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
-    )
-    control_suite = cfg.suite(suite).negative_control
-    control = None
-    if arm == "candidate" and control_suite:
-        control = prepare_run(
-            cfg, control_suite, arm, candidate_dimension, None, None, artifact_digest, commit
+    return execute_round(
+        *prepare_round(
+            cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
         )
-        prep.run = prep.run.model_copy(update={"negative_control_run_id": control.run.run_id})
-    (run,) = execute_runs([prep])
-    if control is not None:
-        execute_runs([control])
-    return run
+    )
 
 
 def _record_fields(

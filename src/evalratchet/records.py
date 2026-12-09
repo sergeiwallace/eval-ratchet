@@ -29,7 +29,7 @@ DETAIL_MAX = 500
 TRACE_REF_MAX = 1024
 _TRACE_REF = re.compile(r"^(?:sha256:[0-9a-f]{64}|[^\s\x00]+)$")
 
-NON_PROMOTABLE_VERDICTS = ("revert", "hold-for-confirmation", "waiver-pending")
+NON_PROMOTABLE_VERDICTS = ("revert", "hold-for-confirmation", "waiver-pending", "keep-provisional")
 
 
 class Record(BaseModel):
@@ -193,6 +193,8 @@ class SuiteRun(Record):
     # arms from two attempts never pair.
     confirmation_attempt: str | None = None
     control_of: str | None = None  # for a no-plugin arm (`<run_id>-without`): its with-arm run
+    # For a reduced candidate: the comparison whose dead clauses it leaves out.
+    reduction_of: str | None = None
 
 
 # RoundRecord ----------------------------------------------------------------------------------
@@ -339,6 +341,16 @@ class ConfirmationPlan(Strict):
     planned_at: datetime
 
 
+class Reduction(Strict):
+    """A keep with dead clauses is provisional until the candidate without them keeps too."""
+
+    dead_clause_ids: list[str]
+    value: str | None = None  # `[ablation] reduced`: the commit or digest; null when not set
+    run_id: str | None = None
+    comparison_id: str | None = None
+    verdict: str | None = None
+
+
 class Comparison(Record):
     model_config = ConfigDict(
         extra="forbid",
@@ -366,6 +378,7 @@ class Comparison(Record):
         "hold-for-confirmation",
         "waiver-pending",
         "keep-with-waiver",
+        "keep-provisional",
     ]
     promotable: bool
     waiver_ref: str | None = None
@@ -385,6 +398,7 @@ class Comparison(Record):
     # The preregistered confirmation, and the `--confirm` attempts it has used, in launch order.
     confirmation_plan: ConfirmationPlan | None = None
     confirmation_attempts: list[str] = Field(default_factory=list)
+    reduction: Reduction | None = None  # null: the ablation found no dead clause, or none ran
     # A round is useful when it surfaced a confirmed regression or improvement, here or in its
     # negative control, or a listed human recorded that it informed a decision.
     useful: bool = False

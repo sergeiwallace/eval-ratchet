@@ -226,6 +226,72 @@
       ],
       "title": "NegativeControl",
       "type": "object"
+    },
+    "Reduction": {
+      "additionalProperties": false,
+      "description": "A keep with dead clauses is provisional until the candidate without them keeps too.",
+      "properties": {
+        "comparison_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comparison Id"
+        },
+        "dead_clause_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dead Clause Ids",
+          "type": "array"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Id"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verdict"
+        }
+      },
+      "required": [
+        "dead_clause_ids"
+      ],
+      "title": "Reduction",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -235,7 +301,8 @@
         "enum": [
           "revert",
           "hold-for-confirmation",
-          "waiver-pending"
+          "waiver-pending",
+          "keep-provisional"
         ]
       }
     },
@@ -394,6 +461,17 @@
       "title": "Promotable",
       "type": "boolean"
     },
+    "reduction": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Reduction"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "refusals": {
       "items": {
         "type": "string"
@@ -490,7 +568,8 @@
         "revert",
         "hold-for-confirmation",
         "waiver-pending",
-        "keep-with-waiver"
+        "keep-with-waiver",
+        "keep-provisional"
       ],
       "title": "Verdict",
       "type": "string"

@@ -37,10 +37,13 @@ from evalratchet import anchors, waivers
 from evalratchet.bounds import failure_rate_lower_bound, failure_rate_upper_bound
 from evalratchet.config import Config
 from evalratchet.engine import (
+    execute_round,
     execute_runs,
     key_differences,
     normalized_key,
+    prepare_round,
     prepare_run,
+    resolve_harness_commit,
 )
 from evalratchet.errors import ConfirmationCapReached, EvalratchetError, KeyMismatch, Refusal
 from evalratchet.records import (
@@ -52,6 +55,7 @@ from evalratchet.records import (
     ComparisonRefusal,
     ConfirmationPlan,
     NegativeControl,
+    Reduction,
     RoundRecord,
     SuiteRun,
     canonical_json,
@@ -64,8 +68,10 @@ VERDICT_EXIT = {
     "keep-with-waiver": 0,
     "hold-for-confirmation": 3,
     "waiver-pending": 3,
+    "keep-provisional": 3,
     "revert": 4,
 }
+KEEPS = ("keep", "keep-with-waiver")
 RUN_STATE = {"keep": "kept", "keep-with-waiver": "kept", "revert": "reverted"}
 RUN_FIELDS = ("suite", "split", "case_set_sha256", "trial_count", "plugin_arm")
 MARK_FIELDS = ("marked_useful_by", "marked_useful_at", "marked_useful_reason")
@@ -584,22 +590,24 @@ def _carry_review(store: Store, cid: str) -> dict[str, Any]:
     return old.model_dump(include={"review_outcome", "reviewed_by", "reviewed_at", *MARK_FIELDS})
 
 
-def _write_verdict(store: Store, cmp: Comparison, cand: SuiteRun) -> None:
+def _write_verdict(store: Store, cmp: Comparison, cand: SuiteRun, *, state: bool = True) -> None:
     """Write the comparison, then the candidate's state; drop any refusal of the same pair.
 
-    A plugin delta measures the plugin and decides no round, so it leaves the state alone.
+    A plugin delta measures the plugin and decides no round, so it leaves the state alone, and
+    so does the write that records a comparison's plan before its confirmation launches: the
+    final verdict, after any ablation, sets the state.
     """
     cid = cmp.comparison_id or ""
     store.write_json(store.comparison_path(cid), cmp)
     refusal = store.refusal_path(cid)
     if refusal.is_file():
         refusal.unlink()
-    if cmp.candidate_dimension == "plugin_arm":
+    if cmp.candidate_dimension == "plugin_arm" or not state:
         return
-    state = RUN_STATE.get(cmp.verdict, "complete")
-    decided_by = cid if state != "complete" else None
-    if (cand.state, cand.comparison_id) != (state, decided_by):
-        store.write_suite_run(cand.model_copy(update={"state": state, "comparison_id": decided_by}))
+    to = RUN_STATE.get(cmp.verdict, "complete")
+    decided_by = cid if to != "complete" else None
+    if (cand.state, cand.comparison_id) != (to, decided_by):
+        store.write_suite_run(cand.model_copy(update={"state": to, "comparison_id": decided_by}))
 
 
 def record_refusal(
@@ -645,7 +653,14 @@ def record_refusal(
         store.write_suite_run(cand.model_copy(update={"state": "complete", "comparison_id": None}))
 
 
-SEVERITY = ("keep", "keep-with-waiver", "hold-for-confirmation", "waiver-pending", "revert")
+SEVERITY = (
+    "keep",
+    "keep-with-waiver",
+    "keep-provisional",
+    "hold-for-confirmation",
+    "waiver-pending",
+    "revert",
+)
 ABLATION_DIMENSIONS = ("harness_commit", "artifact_digest")
 
 
@@ -686,7 +701,7 @@ def compare_runs(
                 f"stay unsettled and the verdict stays {cmp.verdict}",
                 details={"comparison_id": cid, "verdict": cmp.verdict},
             )
-        _write_verdict(store, cmp, cand.run)
+        _write_verdict(store, cmp, cand.run, state=False)
         try:
             launch_confirmation(cfg, cid, base, cand, plan)
         except EvalratchetError as exc:
@@ -702,11 +717,9 @@ def compare_runs(
         except EvalratchetError as exc:
             record_refusal(store, chosen, candidate_run_id, exc)
             raise
+    cmp = ablation(cfg, store, cmp, base, cand, confirm)
     _write_verdict(store, cmp, cand.run)
-    ablated = ablation(cfg, store, cmp, cand, confirm)
-    if ablated != cmp:
-        store.write_json(store.comparison_path(cmp.comparison_id or ""), ablated)
-    return ablated
+    return cmp
 
 
 def _assess(
@@ -822,21 +835,26 @@ def _solved(arm: Arm) -> dict[str, bool]:
     return {c: arm.passes(c) == arm.trials(c) for c in arm.by_case}
 
 
-def ablation(cfg: Config, store: Store, cmp: Comparison, cand: Arm, confirm: bool) -> Comparison:
+def ablation(
+    cfg: Config, store: Store, cmp: Comparison, base: Arm, cand: Arm, confirm: bool
+) -> Comparison:
     """After a keep, a leave-one-out run per configured clause (design D-16).
 
     It applies when the verdict keeps a candidate round and `[ablation] clauses` declares two
     or more clauses; one run per clause, at the candidate's trial count, so the clause count
     caps it. A clause whose removal changes no case's verdict (every trial passing, or not) is
-    dead. Runs launch only with `confirm`; a clause without a run stays unmeasured. A negative
-    control's comparison is not ablated: the clauses belong to the candidate suite.
+    dead, and a keep with a dead clause is provisional (`reduce`). Runs launch only with
+    `confirm`; a clause without a run stays unmeasured. Neither a negative control's comparison
+    nor a reduced candidate's is ablated.
     """
     clauses = cfg.ablation.clauses
-    if cmp.verdict not in ("keep", "keep-with-waiver") or len(clauses) < 2:
+    if cmp.verdict not in KEEPS or len(clauses) < 2:
         return cmp
     if cmp.candidate_dimension == "plugin_arm":
         return cmp
-    if cand.run.purpose != "round" or is_negative_control(store, cand.run):
+    if cand.run.purpose != "round" or cand.run.reduction_of is not None:
+        return cmp
+    if is_negative_control(store, cand.run):
         return cmp
     cid = cmp.comparison_id or ""
     dim = cand.run.candidate_dimension or ""
@@ -874,12 +892,122 @@ def ablation(cfg: Config, store: Store, cmp: Comparison, cand: Arm, confirm: boo
                 changed_case_ids=changed,
             )
         )
-    return cmp.model_copy(update={"ablation": entries, "refusals": refusals})
+    cmp = cmp.model_copy(update={"ablation": entries, "refusals": refusals})
+    dead = [e.clause_id for e in entries if e.verdict_changed is False]
+    return reduce(cfg, store, cmp, base, cand, dead, confirm) if dead else cmp
 
 
 def is_negative_control(store: Store, run: SuiteRun) -> bool:
     """Whether a stored candidate round names this run as its negative control."""
     return any(r.negative_control_run_id == run.run_id for r in stored_runs(store))
+
+
+def _launch_value(cfg: Config, dim: str, value: str) -> str | None:
+    """The comparability-key value a launch of `value` records in the candidate dimension."""
+    return resolve_harness_commit(cfg, value) if dim == "harness_commit" else value
+
+
+def reduce(
+    cfg: Config,
+    store: Store,
+    cmp: Comparison,
+    base: Arm,
+    cand: Arm,
+    dead: list[str],
+    confirm: bool,
+) -> Comparison:
+    """A keep with dead clauses stays `keep-provisional` until the reduced candidate keeps.
+
+    The reduced candidate is `[ablation] reduced`, the candidate with every dead clause left
+    out. With `confirm` it runs once as a candidate round (its negative control beside it) and
+    is compared with this comparison's baseline; the keep is final, with its own verdict, only
+    when that comparison keeps.
+    """
+    cid = cmp.comparison_id or ""
+    dim = cand.run.candidate_dimension or ""
+    refusals = list(cmp.refusals)
+    value = cfg.ablation.reduced or None
+    reduction = Reduction(dead_clause_ids=dead, value=value)
+    reduced: Comparison | None = None
+    if value is not None:
+        try:
+            want = _launch_value(cfg, dim, value)
+            run_id = _reduced_run(store, cid, dim, want)
+            if run_id is None and confirm:
+                run_id = _launch_reduced(cfg, cid, cand, dim, value)
+            if run_id is not None:
+                reduction.run_id = run_id
+                reduction.comparison_id = comparison_id(base.run.run_id, run_id)
+                reduced = _reduced_comparison(cfg, store, base.run.run_id, run_id, confirm)
+                reduction.verdict = reduced.verdict
+        except EvalratchetError as exc:
+            refusals.append(f"reduced candidate: {exc}")
+    if reduced is not None and reduced.verdict in KEEPS:
+        promotable = cmp.promotable and reduced.promotable
+        return cmp.model_copy(
+            update={"reduction": reduction, "refusals": refusals, "promotable": promotable}
+        )
+    return cmp.model_copy(
+        update={
+            "verdict": "keep-provisional",
+            "promotable": False,
+            "reduction": reduction,
+            "refusals": refusals,
+        }
+    )
+
+
+def _reduced_run(store: Store, cid: str, dim: str, want: str | None) -> str | None:
+    """The newest complete reduced-candidate round for this comparison at this value."""
+    found = [
+        run
+        for run in stored_runs(store)
+        if run.reduction_of == cid
+        and run.state not in ("running", "invalid")
+        and {r.comparability_key.model_dump().get(dim) for r in store.read_records(run.run_id)}
+        == {want}
+    ]
+    return max(found, key=_recency).run_id if found else None
+
+
+def _reduced_comparison(
+    cfg: Config, store: Store, baseline_run_id: str, run_id: str, confirm: bool
+) -> Comparison:
+    """The reduced candidate's standing keep, else its comparison with the baseline now."""
+    path = store.comparison_path(comparison_id(baseline_run_id, run_id))
+    if path.is_file() and not store.refusal_path(comparison_id(baseline_run_id, run_id)).is_file():
+        stored = Comparison.model_validate_json(path.read_text(encoding="utf-8"))
+        if stored.verdict in KEEPS:
+            return stored
+    return compare_runs(cfg, baseline_run_id, run_id, confirm=confirm)
+
+
+def _launch_reduced(cfg: Config, cid: str, cand: Arm, dim: str, value: str) -> str:
+    """Run the reduced candidate as a round, with its negative control; refuse before any trial
+    if anything but the candidate dimension would change."""
+    first = next(iter(cand.keys.values()))
+    commit = value if dim == "harness_commit" else first["harness_commit"]
+    artifact = value if dim == "artifact_digest" else first["artifact_digest"]
+    prep, control = prepare_round(
+        cfg,
+        cand.run.suite,
+        "candidate",
+        dim,
+        cand.run.trial_count,
+        cand.run.case_ids,
+        artifact,
+        commit,
+    )
+    _require_only_dimension(cand, prep.keys, dim)
+    prep.run = prep.run.model_copy(update={"reduction_of": cid})
+    return execute_round(prep, control).run_id
+
+
+def _require_only_dimension(cand: Arm, keys: dict[str, dict[str, Any]], dim: str) -> None:
+    for case_id, key in keys.items():
+        outside = [f for f in key_differences(cand.keys.get(case_id, {}), key) if f != dim]
+        if outside:
+            raise KeyMismatch(f"case {case_id} would also change {', '.join(outside)}")
 
 
 def _ablate(cfg: Config, cid: str, cand: Arm, dim: str, clause_id: str, without: str) -> str:
@@ -900,10 +1028,7 @@ def _ablate(cfg: Config, cid: str, cand: Arm, dim: str, clause_id: str, without:
         purpose="ablation",
         comparison_id=cid,
     )
-    for case_id, key in prep.keys.items():
-        outside = [f for f in key_differences(cand.keys.get(case_id, {}), key) if f != dim]
-        if outside:
-            raise KeyMismatch(f"case {case_id} would also change {', '.join(outside)}")
+    _require_only_dimension(cand, prep.keys, dim)
     prep.run = prep.run.model_copy(update={"ablation_clause": clause_id})
     (run,) = execute_runs([prep])
     return run.run_id

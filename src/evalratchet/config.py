@@ -108,6 +108,9 @@ class Clause(Section):
 
 class Ablation(Section):
     clauses: list[Clause] = Field(default_factory=list)
+    # The candidate with every dead clause left out (a commit or digest, as `without`); empty
+    # until an ablation has named the dead clauses.
+    reduced: str = ""
 
 
 class Anchors(Section):

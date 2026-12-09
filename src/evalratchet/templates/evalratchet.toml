@@ -50,6 +50,7 @@ dir = ""                               # empty = <cases_dir>/.anchors
 
 [ablation]
 clauses = []                           # [{ id = "...", without = "<commit or digest>" }]
+reduced = ""                           # the candidate without its dead clauses
 
 [judges]
 policy_ref = ""                        # empty = every model judge is advisory

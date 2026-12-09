@@ -76,6 +76,39 @@ def _plan(cmp: Comparison) -> list[str]:
     ]
 
 
+def _reduction(cmp: Comparison) -> list[str]:
+    r = cmp.reduction
+    if r is None:
+        return []
+    dead = ", ".join(f"`{c}`" for c in r.dead_clause_ids)
+    lines = ["", "#### Reduced candidate", "", f"Dead clauses: {dead}."]
+    if r.verdict in ("keep", "keep-with-waiver"):
+        lines.append(
+            f"The candidate without them (`{r.run_id}`) kept against the same baseline "
+            f"(`{r.comparison_id}`: {r.verdict}), so this keep is final."
+        )
+        return lines
+    lines.append(
+        "This keep is provisional and not promotable until the candidate without them keeps."
+    )
+    if r.value is None:
+        lines.append(
+            "Missing: `[ablation] reduced` names no candidate without the dead clauses; set it to "
+            "that commit or digest and run `compare --confirm`."
+        )
+    elif r.run_id is None:
+        lines.append(
+            f"Missing: no run of the reduced candidate `{r.value}`; run `compare --confirm` to "
+            "launch it."
+        )
+    else:
+        lines.append(
+            f"Missing: the reduced candidate `{r.run_id}` has verdict {r.verdict or 'none'} "
+            f"(`{r.comparison_id}`), not a keep."
+        )
+    return lines
+
+
 def _money(value: float | None) -> str:
     return "n/a" if value is None else f"${value:.4f}"
 
@@ -199,6 +232,7 @@ def render(store: Store, comparison_id: str) -> str:
             else:
                 result = "dead: removing it changed no case verdict"
             lines.append(f"| `{a.clause_id}` | {result} |")
+    lines += _reduction(cmp)
     lines += ["", "#### Refusals", ""]
     problems = [*cmp.refusals, *(f"waiver {p}" for p in cmp.waiver_problems)]
     lines += [f"- {redact(p)}" for p in problems] or ["None."]
