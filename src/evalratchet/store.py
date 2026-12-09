@@ -17,6 +17,8 @@ from evalratchet import signing
 from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import (
     Comparison,
+    JudgeCalibration,
+    JudgePolicyApproval,
     ReachResult,
     RoundRecord,
     SuiteRun,
@@ -129,6 +131,48 @@ class Store:
             except ValidationError as exc:
                 raise ChainBroken(f"verdict {path.name} does not load: {exc}") from exc
         return [v for v in verdicts if v.diff_sha256 == diff_sha256]
+
+    def calibration_path(self, judge_id: str, label_set_sha256: str) -> Path:
+        folder = self.root / "calibrations" / _safe(judge_id, "judge id")
+        return folder / f"{_safe(label_set_sha256, 'label set digest')}.json"
+
+    def write_calibration(self, calibration: JudgeCalibration) -> JudgeCalibration:
+        """Sign the calibration with this store's writer key and write it; the signed record."""
+        signer = self.signer()
+        draft = calibration.model_copy(update={"writer_id": signer.writer_id, "signature": None})
+        signed = draft.model_copy(update={"signature": signer.sign(_calibration_digest(draft))})
+        self.write_json(self.calibration_path(signed.judge_id, signed.label_set_sha256), signed)
+        return signed
+
+    def calibration_signed(self, calibration: JudgeCalibration) -> bool:
+        """Whether a writer of this store signed exactly this calibration."""
+        key = signing.known_writers(self.root).get(calibration.writer_id or "")
+        if key is None or not calibration.signature:
+            return False
+        digest = _calibration_digest(calibration)
+        return signing.signature_valid(key, digest, calibration.signature)
+
+    def read_calibration(self, judge_id: str, label_set_sha256: str) -> JudgeCalibration | None:
+        """The judge's calibration on that label set, or None when it has none."""
+        path = self.calibration_path(judge_id, label_set_sha256)
+        if not path.is_file():
+            return None
+        try:
+            return JudgeCalibration.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise ChainBroken(f"calibration {path.name} does not load: {exc}") from exc
+
+    def policy_approval_path(self, policy_sha256: str) -> Path:
+        return self.root / "policies" / f"{_safe(policy_sha256, 'policy digest')}.json"
+
+    def read_policy_approval(self, policy_sha256: str) -> JudgePolicyApproval | None:
+        path = self.policy_approval_path(policy_sha256)
+        if not path.is_file():
+            return None
+        try:
+            return JudgePolicyApproval.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise ChainBroken(f"policy approval {path.name} does not load: {exc}") from exc
 
     def comparison_path(self, comparison_id: str) -> Path:
         return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.json"
@@ -278,3 +322,8 @@ def _check_signature(
         raise ChainBroken(f"{where} names writer {record.writer_id}, not a writer of this store")
     if not signing.signature_valid(key, record.record_sha256, record.signature):
         raise ChainBroken(f"{where} signature does not verify for writer {record.writer_id}")
+
+
+def _calibration_digest(calibration: JudgeCalibration) -> str:
+    """SHA-256 of a calibration's canonical JSON without its signature."""
+    return sha256_text(canonical_json(calibration.model_dump(mode="json", exclude={"signature"})))

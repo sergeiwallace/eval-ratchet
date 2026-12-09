@@ -252,6 +252,19 @@
           "title": "Deterministic",
           "type": "boolean"
         },
+        "item_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Item Sha256"
+        },
         "judge_family": {
           "anyOf": [
             {
@@ -310,6 +323,18 @@
           ],
           "default": null,
           "title": "Presentation Order"
+        },
+        "same_family": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Same Family"
         },
         "type": {
           "title": "Type",

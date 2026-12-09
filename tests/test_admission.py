@@ -147,15 +147,16 @@ def test_given_a_negative_review_when_admitted_then_refused(tmp_path: Path) -> N
     assert "found an unstated requirement" in result.stderr
 
 
+@pytest.mark.parametrize("family", ["claude", "opus", "acme"], ids=["same", "alias", "unknown"])
 def test_given_an_agent_reviewer_of_the_authors_family_when_admitted_then_refused(
-    tmp_path: Path,
+    tmp_path: Path, family: str
 ) -> None:
     cfg, case_dir = make_case(tmp_path, NULL_EXIT_0)
     result = admit(
-        cfg, case_dir, "--reviewer", "r", "--reviewer-kind", "agent", "--reviewer-family", "claude"
+        cfg, case_dir, "--reviewer", "r", "--reviewer-kind", "agent", "--reviewer-family", family
     )
     assert result.exit_code == 2
-    assert "reviewer family 'claude' is the case author's family" in result.stderr
+    assert f"reviewer family {family!r} is the case author's family" in result.stderr
 
 
 @pytest.mark.parametrize(

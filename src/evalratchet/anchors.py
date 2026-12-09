@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from evalratchet import plugins
 from evalratchet.config import Config
 from evalratchet.errors import ConfigError, describe
+from evalratchet.judges import JUDGE_TYPE
 from evalratchet.protocols import TrialResult, TrialWorkspace
 from evalratchet.records import (
     Author,
@@ -139,6 +140,11 @@ def check(cfg: Config, grader_type: str) -> AnchorCheck:
     """Grade one grader's anchor set and say what it contributes to the key."""
     folder = anchor_dir(cfg, grader_type)
     files = sorted(folder.glob("*.toml")) if folder.is_dir() else []
+    if files and grader_type == JUDGE_TYPE:
+        raise ConfigError(
+            f"{folder}: a model judge is anchored by the anchor items of its label set, which "
+            "calibration grades within the budget; engine anchors would call it unbudgeted"
+        )
     if not files:
         return AnchorCheck(grader_type, f"code:{grader_digest(grader_type)}", True, 0, ())
     failures = []

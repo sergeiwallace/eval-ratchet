@@ -297,3 +297,52 @@ def fix_reach(cfg: Config, prefix: list[str], agent_id: str | None = None) -> Ou
 
     data = check_fix_agent_reach(cfg, prefix, agent_id)
     return data, "the agent launch reaches no protected path", EXIT_OK
+
+
+def judge(cfg: Config, name: str) -> Outcome:
+    """A configured judge's id, which changes whenever its prompt, model or parameters do."""
+    from evalratchet.judges import blocking_refusals, configured_id
+
+    spec = cfg.judge(name)
+    jid = configured_id(cfg, name)
+    refusals = blocking_refusals(cfg, jid)
+    data = {
+        "judge": name,
+        "judge_id": jid,
+        "model": spec.model,
+        "family": spec.family,
+        "blocking": {"allowed": not refusals, "refusals": refusals},
+    }
+    lines = [f"{name}: {jid} ({spec.model}, family {spec.family})"]
+    lines.append("  blocking: " + ("allowed" if not refusals else "refused"))
+    lines += [f"    - {why}" for why in refusals]
+    return data, "\n".join(lines), EXIT_OK
+
+
+def calibrate(
+    cfg: Config,
+    judge: str,
+    labels: Path | None = None,
+    verdicts: Path | None = None,
+    run_ids: list[str] | None = None,
+) -> Outcome:
+    """Score a judge on a label set and record its JudgeCalibration (design T-3.2)."""
+    from evalratchet.calibrate import calibrate_judge, report_text
+
+    data = calibrate_judge(cfg, judge, labels, verdicts, run_ids or ())
+    return data, report_text(data), EXIT_OK
+
+
+def review_revert(cfg: Config, comparison_id: str, outcome: str, by: str) -> Outcome:
+    from evalratchet.rounds import review_revert as review
+
+    cmp = review(cfg, comparison_id, outcome, by)
+    return cmp.model_dump(mode="json"), f"{comparison_id}: revert {outcome} by {by}", EXIT_OK
+
+
+def approve_judge_policy(cfg: Config, by: str) -> Outcome:
+    from evalratchet.judges import approve_policy
+
+    approval = approve_policy(cfg, by)
+    text = f"{approval.policy_ref}: approved by {by} ({approval.policy_sha256[:12]})"
+    return approval.model_dump(mode="json"), text, EXIT_OK

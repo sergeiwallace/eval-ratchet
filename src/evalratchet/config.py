@@ -8,12 +8,22 @@ import tomllib
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
+from evalratchet import families
 from evalratchet.errors import ConfigError, describe
 
 CONFIG_NAME = "evalratchet.toml"
 _HOME_PREFIX = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+DECISION_REF = re.compile(r"^decision:\S+$")
 
 
 def expand_home(raw: str) -> str:
@@ -117,8 +127,34 @@ class Anchors(Section):
     dir: str = ""  # empty = <cases_dir>/.anchors, which seal.exclude_paths' "evals" covers
 
 
-class Judges(Section):
-    policy_ref: str = ""
+class JudgeModel(Section):
+    """One model judge a case's `llm` grader can name. Everything but its family, timeout and
+    environment values enters its judge id, the files its command names by their bytes."""
+
+    command: list[str] = Field(min_length=1)  # prompt on stdin, one JSON reply on stdout
+    model: str = Field(min_length=1)  # priced in [budget.pricing]
+    family: str = Field(min_length=1)
+    prompt_file: str = Field(min_length=1)  # the judge's instructions, relative to the config
+    params: dict[str, Any] = Field(default_factory=dict)
+    max_input_tokens: int = Field(gt=0)
+    max_output_tokens: int = Field(gt=0)
+    timeout_s: float = Field(default=120, gt=0)
+    pass_env: list[str] = Field(default_factory=list)
+
+    @field_validator("command")
+    @classmethod
+    def _expand_executable(cls, argv: list[str]) -> list[str]:
+        return [expand_home(argv[0]), *argv[1:]]
+
+
+class JudgePolicy(Section):
+    """The floors of an approved blocking policy; read only when `policy_ref` names one."""
+
+    min_positives: int = Field(ge=1)
+    min_negatives: int = Field(ge=1)
+    tpr_floor: float = Field(gt=0, le=1)  # the TPR lower bound must reach this
+    tnr_floor: float = Field(gt=0, le=1)
+    max_age_days: int = Field(ge=1)  # an older calibration no longer lets a judge block
 
 
 class Authority(Section):
@@ -126,8 +162,41 @@ class Authority(Section):
     kind: Literal["human", "agent"]
 
 
+class Judges(Section):
+    policy_ref: str = ""  # empty = every model judge is advisory
+    policy: JudgePolicy | None = None
+    # Who may approve the policy: an approval validates only from a listed human.
+    policy_authorities: list[Authority] = Field(default_factory=list)
+    confidence: float = Field(default=0.95, gt=0, lt=1)  # for the TPR and TNR bounds
+    label_set: str = ""  # the current label set (JSONL); empty = no judge can block
+    models: dict[str, JudgeModel] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _policy_named(self) -> Judges:
+        if self.policy_ref and not DECISION_REF.match(self.policy_ref):
+            raise ValueError("policy_ref must name the approved decision (decision:<ref>)")
+        if self.policy_ref and self.policy is None:
+            raise ValueError("policy_ref names a policy but [judges.policy] states no floors")
+        return self
+
+
 class Waivers(Section):
     authorities: list[Authority] = Field(default_factory=list)
+
+
+class Families(Section):
+    """Aliases added to the shipped family table (`evalratchet.families`)."""
+
+    aliases: dict[str, list[str]] = Field(default_factory=dict)  # canonical id = [aliases]
+
+    @model_validator(mode="after")
+    def _one_family_per_alias(self) -> Families:
+        families.table(self.aliases)
+        return self
+
+    @property
+    def table(self) -> dict[str, str]:
+        return families.table(self.aliases)
 
 
 class Gate(Section):
@@ -164,6 +233,7 @@ class Config(Section):
     ablation: Ablation = Field(default_factory=Ablation)
     judges: Judges = Field(default_factory=Judges)
     waivers: Waivers = Field(default_factory=Waivers)
+    families: Families = Field(default_factory=Families)
     gate: Gate = Field(default_factory=Gate)
     integrity: Integrity = Field(default_factory=Integrity)
     logging: Logging = Field(default_factory=Logging)
@@ -208,6 +278,28 @@ class Config(Section):
         if not self.seal.scratch_root:
             return None
         return home_path(self.seal.scratch_root).resolve()
+
+    def _from_root(self, raw: str) -> Path:
+        return (self.root / home_path(raw)).resolve()
+
+    @property
+    def label_set_path(self) -> Path | None:
+        return self._from_root(self.judges.label_set) if self.judges.label_set else None
+
+    def judge_prompt_path(self, name: str) -> Path:
+        return self._from_root(self.judges.models[name].prompt_file)
+
+    @property
+    def judge_paths(self) -> list[Path]:
+        """The judges' prompt files and the current label set: eval assets like the cases."""
+        paths = [self.judge_prompt_path(name) for name in sorted(self.judges.models)]
+        return paths + ([self.label_set_path] if self.label_set_path else [])
+
+    def judge(self, name: str) -> JudgeModel:
+        if name not in self.judges.models:
+            known = ", ".join(sorted(self.judges.models)) or "none"
+            raise ConfigError(f"{self.path}: no judge named {name!r} (known: {known})")
+        return self.judges.models[name]
 
     @property
     def integrity_paths(self) -> list[Path]:

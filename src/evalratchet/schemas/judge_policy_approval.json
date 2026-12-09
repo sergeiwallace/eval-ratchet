@@ -1,0 +1,51 @@
+{
+  "additionalProperties": false,
+  "description": "A listed human's approval of one blocking policy: its `policy_ref`, the confidence and\nthe exact floors, bound by `policy_sha256`.",
+  "properties": {
+    "approved_at": {
+      "format": "date-time",
+      "title": "Approved At",
+      "type": "string"
+    },
+    "approved_by": {
+      "minLength": 1,
+      "title": "Approved By",
+      "type": "string"
+    },
+    "confidence": {
+      "title": "Confidence",
+      "type": "number"
+    },
+    "floors": {
+      "additionalProperties": true,
+      "title": "Floors",
+      "type": "object"
+    },
+    "policy_ref": {
+      "minLength": 1,
+      "title": "Policy Ref",
+      "type": "string"
+    },
+    "policy_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Sha256",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "policy_ref",
+    "policy_sha256",
+    "confidence",
+    "floors",
+    "approved_by",
+    "approved_at"
+  ],
+  "title": "JudgePolicyApproval",
+  "type": "object"
+}

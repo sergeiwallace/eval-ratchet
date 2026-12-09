@@ -71,6 +71,13 @@
       ],
       "title": "Reviewer Ceiling Ac1"
     },
+    "run_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Run Ids",
+      "type": "array"
+    },
     "sample_size": {
       "minimum": 0,
       "title": "Sample Size",
@@ -81,6 +88,18 @@
       "default": 1,
       "title": "Schema Version",
       "type": "integer"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
     },
     "test_retest_ac1": {
       "anyOf": [
@@ -124,6 +143,18 @@
         }
       ],
       "title": "Tpr"
+    },
+    "writer_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Writer Id"
     }
   },
   "required": [
@@ -143,7 +174,8 @@
     "anchor_set_version",
     "anchor_pass",
     "blocking_policy_ref",
-    "measured_at"
+    "measured_at",
+    "run_ids"
   ],
   "title": "JudgeCalibration",
   "type": "object"
