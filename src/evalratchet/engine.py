@@ -151,7 +151,11 @@ def _grade(case: LoadedCase, result: TrialResult, ws: TrialWorkspace) -> list[Gr
                     detail=f"grader error: {type(exc).__name__}",
                 )
         authority = bool(getattr(grader, "deterministic", False))
-        results.append(res.model_copy(update={"blocking": g.blocking and authority}))
+        results.append(
+            res.model_copy(
+                update={"blocking": g.blocking and authority, "deterministic": authority}
+            )
+        )
     return results
 
 

@@ -236,6 +236,9 @@ class GraderResult(Strict):
     type: str
     passed: bool | None
     blocking: bool
+    # The grader's kind, stamped by the engine from the grader itself: false for a model judge,
+    # whether or not a calibration lets it block.
+    deterministic: bool = False
     detail: str = Field(default="", max_length=DETAIL_MAX)
     judge_id: str | None = None
     judge_family: str | None = None

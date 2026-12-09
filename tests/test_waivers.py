@@ -86,6 +86,29 @@ def test_given_a_waived_regression_no_deterministic_grader_caught_when_compared_
     assert (data["verdict"], data["promotable"]) == ("keep-with-waiver", False)
 
 
+JUDGE = {"type": "judge", "passed": False, "blocking": True, "deterministic": False}
+CHECK = {"type": "exit_code", "passed": False, "blocking": False, "deterministic": True}
+
+
+@pytest.mark.parametrize(
+    ("graders", "promotable"),
+    [([JUDGE], True), ([JUDGE, CHECK], False)],
+    ids=["calibrated-judge-only", "non-blocking-deterministic-check"],
+)
+def test_given_a_waived_regression_when_promotability_is_decided_then_the_grader_kind_counts_not_its_blocking_flag(
+    tmp_path: Path, graders: list[dict[str, Any]], promotable: bool
+) -> None:
+    cfg, store = compare_project(tmp_path, extra=AUTHORITIES)
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "ppf"}, arm="candidate", minute=5)
+    conf = {"purpose": "confirmation", "comparison_id": CID}
+    fixture_run(store, "base-conf", {"a": "p" * 10}, minute=10, **conf)
+    fixture_run(store, "cand-conf", {"a": "f" * 10}, arm="candidate", minute=10, graders=graders, **conf)  # fmt: skip
+    file_waiver(store, waiver())
+    code, data = compare(cfg, "base", "cand")
+    assert (code, data["verdict"], data["promotable"]) == (0, "keep-with-waiver", promotable)
+
+
 @pytest.mark.parametrize(
     ("body", "problem"),
     [

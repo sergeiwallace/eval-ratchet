@@ -357,11 +357,15 @@ def suspected(lists: dict[str, list[CaseCounts]]) -> list[str]:
 
 
 def deterministic_failures(cand_confirmation: Arm) -> set[str]:
-    """Cases with a confirmation trial that a blocking (so deterministic) grader failed."""
+    """Cases with a confirmation trial that a deterministic grader failed, blocking or not.
+
+    Determinism is the grader's kind, recorded per result; a judge a calibration lets block is
+    still not deterministic.
+    """
     return {
         case_id
         for case_id, recs in cand_confirmation.by_case.items()
-        if any(g.blocking and g.passed is False for r in recs for g in r.grader_results)
+        if any(g.deterministic and g.passed is False for r in recs for g in r.grader_results)
     }
 
 

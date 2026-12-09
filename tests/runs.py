@@ -38,6 +38,7 @@ def fixture_run(
     wall_seconds: float = 0.5,
     extra_trials: list[tuple[str, int, str]] | None = None,
     case_ids: list[str] | None = None,
+    graders: list[dict[str, Any]] | None = None,
     **run_fields: Any,
 ) -> SuiteRun:
     """Write a finished run whose case `c` has one trial per letter of `outcomes[c]`.
@@ -98,7 +99,15 @@ def fixture_run(
             wall_seconds=wall_seconds,
             grader_results=[]
             if outcome == "error"
-            else [{"type": "exit_code", "passed": outcome == "pass", "blocking": True}],
+            else graders
+            or [
+                {
+                    "type": "exit_code",
+                    "passed": outcome == "pass",
+                    "blocking": True,
+                    "deterministic": True,
+                }
+            ],
         )
         fields["dependence"] = {**fields["dependence"], "process_id": 1000 + len(members)}
         record = store.append_record(run_id, fields)

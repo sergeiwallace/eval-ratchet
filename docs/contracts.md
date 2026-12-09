@@ -353,7 +353,9 @@ class Grader(Protocol):
 
 `GraderResult`: `type`, `passed` (bool, or null for indeterminate), `blocking` (the case's flag
 AND the grader's authority: a non-deterministic grader is never blocking until a calibration under
-`judges.policy_ref` allows it), `detail` (short string, no transcript content), and for judges
+`judges.policy_ref` allows it), `deterministic` (the grader's kind, stamped by the engine; false
+for a model judge even when it blocks; this, not `blocking`, decides AD-5 promotability),
+`detail` (short string, no transcript content), and for judges
 `judge_id`, `judge_family`, `pair_id`, `presentation_order`.
 
 A trial's outcome is `pass` when every blocking grader passed, `fail` when any blocking grader
