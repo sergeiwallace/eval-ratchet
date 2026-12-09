@@ -82,21 +82,47 @@ def _system(path: Path) -> bool:
     return any(path.is_relative_to(d) for d in (*SYSTEM_RO, *MERGED_USR))
 
 
+def _interpreter_prefix(directory: Path) -> bool:
+    """An interpreter's own installation: a standard library or a venv."""
+    return (directory / "pyvenv.cfg").is_file() or any(directory.glob("lib/python3.*/os.py"))
+
+
+def _venv_base(prefix: Path) -> Path | None:
+    """The installation a venv's `pyvenv.cfg` names as its `home`, when that is a stdlib prefix."""
+    try:
+        lines = (prefix / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "home":
+            base = Path(os.path.abspath(value.strip())).parent
+            if not (base / "pyvenv.cfg").exists() and _interpreter_prefix(base):
+                return base
+    return None
+
+
 def visible_at(path: Path, directory: bool = False, install: bool = False) -> list[Mount]:
     """Read-only mounts that make path usable inside the sandbox under the name it has here.
 
     A directory is mounted from its real location at its own name. For a file, the directory of
     each hop of its symlink chain is, so an executable reached through links (a venv's python, a
     launcher in ~/.local/bin) runs under the same name. With `install`, a hop in a `bin`
-    directory brings the whole installation above it, which an interpreter needs for its
-    libraries. System directories are already mounted.
+    directory brings the installation above it only when that directory is an interpreter prefix
+    (it holds `lib/python3.N/os.py` or a `pyvenv.cfg`), which the interpreter needs for its
+    libraries; a venv also brings the base installation its `home` names. Any other `bin` (a
+    home-level `~/.local/bin`) is mounted alone. System directories are already mounted.
     """
     mounts: list[Mount] = []
     hop = Path(os.path.abspath(path))
     for _ in range(40):
         target = hop if directory else hop.parent
-        if install and not directory and target.name == "bin":
+        bin_dir = install and not directory and target.name == "bin"
+        if bin_dir and _interpreter_prefix(target.parent):
             target = target.parent
+            base = _venv_base(target)
+            if base is not None and not _system(base):
+                mounts.append(Mount(base.resolve(), base))
         if not _system(target) and target.exists():
             mounts.append(Mount(target.resolve(), target))
         if directory or not hop.is_symlink():
