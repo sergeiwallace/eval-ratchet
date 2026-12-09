@@ -168,11 +168,18 @@ def template_repo(tmp_path: Path) -> tuple[seal.SealStore, seal.SealTemplate, st
     return store, store.template(str(src), commit, ["evals"], tmp_path / "scratch", 0), commit
 
 
+def index_an_excluded_file(clone: Path) -> None:
+    """Put an excluded path back into the template's index, which each copy is written from."""
+    (clone / "evals").mkdir()
+    (clone / "evals" / "leak.txt").write_text("leak\n")
+    git(clone, "add", "-f", "evals/leak.txt")
+
+
 @pytest.mark.parametrize(
     ("tamper", "reason"),
     [
         (lambda p: git(p, "update-ref", "refs/heads/leak", "HEAD"), "resolves other refs"),
-        (lambda p: (p / "evals").mkdir(), "still holds the excluded path 'evals'"),
+        (index_an_excluded_file, "still holds the excluded path 'evals'"),
     ],
 )
 def test_given_a_copy_that_fails_its_check_when_a_trial_would_start_then_it_never_starts(

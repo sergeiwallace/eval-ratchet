@@ -15,7 +15,6 @@ import re
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -222,23 +221,20 @@ def _check_excluded_absent(clone: Path, exclude_paths: tuple[str, ...]) -> None:
             raise SealRefused(f"trial copy still holds the excluded path {rel!r}")
 
 
-def _copy_tree(src: Path, dest: Path) -> None:
-    """Copy a sealed template byte for byte: a reflink where the filesystem has one, else a copy.
+def _copy_template(src: Path, dest: Path) -> None:
+    """Give dest its own copy of a sealed template: its `.git`, then the work tree written from it.
 
-    Never a hard link or an alternate, so nothing the trial writes reaches the template. GNU cp
-    is used where it is on PATH, since it copies a large checkout several times faster.
+    Only the template's git directory is copied (a few files, one pack), never a hard link or an
+    alternate, so nothing the trial writes reaches the template. Git then writes the work tree
+    from the copied index, which holds the pinned commit less the purged paths. Measured on a
+    34,000-file checkout this takes seconds where copying the work tree file by file took minutes.
     """
-    cp = shutil.which("cp")
-    if cp is not None and sys.platform == "linux":
-        out = subprocess.run(
-            [cp, "-a", "--reflink=auto", "--", str(src), str(dest)],
-            capture_output=True,
-            text=True,
-        )
-        if out.returncode != 0:
-            raise SealRefused(f"copying the sealed template failed: {out.stderr.strip()[:300]}")
-        return
-    shutil.copytree(src, dest, symlinks=True)
+    dest.mkdir()
+    try:
+        shutil.copytree(src / ".git", dest / ".git", symlinks=True)
+    except OSError as exc:
+        raise SealRefused(f"copying the sealed template failed: {exc}") from exc
+    git(dest, "checkout-index", "--all", "--index", "--quiet")
 
 
 @dataclass(frozen=True)
@@ -327,7 +323,7 @@ class SealStore:
         try:
             clone = base / CLONE_DIR
             home = base / HOME_DIR
-            _copy_tree(tmpl.path, clone)
+            _copy_template(tmpl.path, clone)
             home.mkdir()
             _check_excluded_absent(clone, tmpl.exclude_paths)
             verify_isolation(clone, commit, list(tmpl.purged))
