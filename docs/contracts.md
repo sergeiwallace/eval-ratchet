@@ -49,6 +49,8 @@ max_concurrency = 1
 command = []                           # optional argv run before each trial launch:
                                        # exit 0 = admit, exit 2 = hold (run one at a time and
                                        # re-check), anything else = refuse the trial
+vocabulary = ["eval", "test", "judge", "experiment", "rubric", "score", "compare", "benchmark",
+              "candidate", "arena"]       # words admission refuses in trial-visible case material
 
 [budget]
 soft_limit_usd = 5.0
@@ -97,6 +99,7 @@ prompt = "..."                         # or prompt_file = "prompt.md"
 workspace = { fixture = "fixture" }    # a directory beside case.toml, copied into a git repo
                                        # or: workspace = { repo = "<url or path>", commit = "<sha>" }
 grants = ["bash"]                      # tool grants for agent runners; recorded in the key
+vocabulary_exempt = []                 # optional; [admission].vocabulary words allowed here
 
 [[graders]]
 type = "exit_code"                     # exit_code | command | file_exists | regex | tool_used |
@@ -119,6 +122,15 @@ validated_at = "2026-12-09T00:00:00Z"
 
 A case directory may also hold `reference/` (the reference solution), `null/` and
 `adversarial/<id>/`, which admission applies to the workspace in turn.
+
+Vocabulary blinding: `evalratchet admit` refuses (exit 2, naming the word and where it was found)
+when a word from `[admission].vocabulary` not listed in `vocabulary_exempt` appears,
+case-insensitively and as a substring, in material a trial can see: the prompt or `prompt_file`
+text, the `[command]` argv and `stdin_file` content, the fixture's file paths and contents, the
+trial's branch name, its working-directory path and its environment variable names. The contents
+of a `{repo, commit}` or `@self` clone are the system under test and are not checked. The engine
+names trial directories `<scratch_root>/w-<8 hex>` and leaves the clone on a detached HEAD, so its
+own name never reaches a trial.
 
 A case may carry an optional `[command]` table, read by the `command` runner:
 
@@ -208,7 +220,9 @@ Model section exactly; the engine adds `schema_version` to each.
 - `SuiteRun`: `run_id`, `suite`, `arm` (`baseline | candidate`), `plugin_arm` (`with | without |
   null`), `split`, `candidate_dimension`, `case_set_sha256`, `trial_count`, `member_record_ids[]`,
   `normalized_key_sha256`, `state` (`running | complete | kept | reverted | invalid`),
-  `started_at`, `ended_at`.
+  `started_at`, `ended_at`, `solved_cases` (cases whose every trial passed),
+  `cost_per_solved_case_usd` and `wall_seconds_per_solved_case` (both null when `solved_cases` is
+  0 or a cost is unknown).
 - `RoundRecord` (one per case trial): `record_id`, `run_id`, `arm`, `plugin_arm`, `case_id`,
   `trial`, `invocation_id`, `writer_id`, `author_family`, `seal_tier`, `dependence` (`seed`,
   `order_index`, `host`, `time_bucket`, `provider_cache_state`, `process_id`, `dependent_group`),
@@ -216,8 +230,11 @@ Model section exactly; the engine adds `schema_version` to each.
   `artifact_digest`, `grants_digest`, `resource_limits`, `judge_id`, `case_set_sha256`,
   `anchor_set_version`, `seal_tier`; every field present, null allowed only where the design says),
   `outcome` (`pass | fail | error`), `grader_results[]`, `trace_ref` (a path or hash, never
-  content), `cost_usd`, `started_at`, `ended_at`, `previous_record_sha256`, `record_sha256`,
-  `signature` (null until signing lands).
+  content), `cost_usd` (null for runners that do not spend), `wall_seconds`, `admission`
+  (`{exit_code, output}` from the admission command read before this trial, output truncated to
+  1000 characters; null when no admission command is configured), `started_at`, `ended_at`,
+  `previous_record_sha256`, `record_sha256`, `signature` (null until signing lands).
+  `wall_seconds`, `cost_usd` and `admission` are benchmark fields, not comparability-key fields.
 - `Comparison`: `baseline_run_id`, `candidate_run_id`, `candidate_dimension`, `key_diff`,
   `regressions[]`, `improvements[]`, `unchanged[]`, `changed_not_decisive[]`,
   `confirmation_run_ids[]`, `verdict` (`keep | revert | hold-for-confirmation | waiver-pending |
@@ -244,6 +261,10 @@ Model section exactly; the engine adds `schema_version` to each.
 recomputes the chain and refuses any break.
 
 `run_id` format: `<project>-<suite>-<UTC yyyymmddThhmmssZ>-<8 hex>`.
+
+Reserved for a later version (names only, not built): `[[suites]] negative_control = "<suite>"`;
+Comparison fields `negative_control` (`{suite, run_ids, verdict}`) and `ablation`
+(`[{clause_id, verdict_changed}]`); `compare` running baseline and candidate trials alternately.
 
 ## 6. Sealing tiers
 
