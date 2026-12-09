@@ -132,6 +132,15 @@ def build_server(config: Path | None = None) -> MCPServer:
     ) -> CallToolResult:
         return _result(lambda: commands.trace(load(), run_id, case_id, trial, allow))
 
+    @server.tool(
+        description=(
+            "A configured model judge's id (a digest of its prompt text, model id and grading "
+            "parameters), its model and family, as `judge --json` prints."
+        )
+    )
+    def judge(name: str) -> CallToolResult:
+        return _result(lambda: commands.judge(load(), name))
+
     @server.tool(description="The loop-4 fix brief header, with the deterrence sentence verbatim.")
     def fix_brief() -> CallToolResult:
         return _result(commands.fix_brief)

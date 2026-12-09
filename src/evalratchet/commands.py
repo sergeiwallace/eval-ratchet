@@ -291,3 +291,17 @@ def fix_reach(cfg: Config, prefix: list[str], agent_id: str | None = None) -> Ou
 
     data = check_fix_agent_reach(cfg, prefix, agent_id)
     return data, "the agent launch reaches no protected path", EXIT_OK
+
+
+def judge(cfg: Config, name: str) -> Outcome:
+    """A configured judge's id, which changes whenever its prompt, model or parameters do."""
+    from evalratchet.judges import configured_id
+
+    spec = cfg.judge(name)
+    data = {
+        "judge": name,
+        "judge_id": configured_id(cfg, name),
+        "model": spec.model,
+        "family": spec.family,
+    }
+    return data, f"{name}: {data['judge_id']} ({spec.model}, family {spec.family})", EXIT_OK

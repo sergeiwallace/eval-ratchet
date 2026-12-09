@@ -30,6 +30,7 @@ _API = {
     "check_fix_diff": "evalratchet.integrity",
     "record_verdict": "evalratchet.integrity",
     "fix_gate": "evalratchet.integrity",
+    "judge_id": "evalratchet.judges",
 }
 
 __all__ = ["__version__", *_API]

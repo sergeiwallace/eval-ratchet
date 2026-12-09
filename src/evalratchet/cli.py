@@ -281,6 +281,16 @@ def trace(
     _execute(as_json, lambda: commands.trace(_load(config), run_id, case, trial, allow))
 
 
+@app.command()
+def judge(
+    name: Annotated[str, typer.Argument(help="A judge under [judges.models].")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Print a judge's id: a digest of its prompt text, model id and grading parameters."""
+    _execute(as_json, lambda: commands.judge(_load(config), name))
+
+
 fix_app = typer.Typer(
     no_args_is_help=True, help="Loop-4 fix controls: brief, diff check, verdicts."
 )
