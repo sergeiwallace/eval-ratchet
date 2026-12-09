@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed: a `command` trial whose executable is an interpreter installed outside the system
+  directories (uv-managed, python-build-standalone, pyenv-style or a venv over one, and every
+  `uvx` run) started without its standard library. The trial sandbox now mounts the installation
+  above a `bin` directory only when it is an interpreter prefix (`lib/python3.N/os.py` or a
+  `pyvenv.cfg`), plus a venv's base prefix; any other `bin` directory, such as `~/.local/bin`, is
+  still mounted alone, so no trial sees more of the host than that interpreter's own installation.
+  The `inspect` runner follows the same rule.
 - Model judges (contract section 13, additive): the `llm` grader and `[judges.models.<name>]`;
   judge ids (`judge-<16 hex>` over the prompt text, model id and grading parameters), recorded on
   every judge result and as the comparability key's `judge_id`; the blind, both-orders pairwise
