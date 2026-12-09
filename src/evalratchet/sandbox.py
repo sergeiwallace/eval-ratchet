@@ -57,15 +57,22 @@ def bwrap() -> str:
         raise EnvironmentRefused("bubblewrap (bwrap) is required to isolate an agent trial")
     path = os.path.realpath(path)
     if path not in _probed:
+        # Both layers: the trial sandbox, and the shell guard's sandbox nested inside it.
+        visible = [] if any(Path(path).is_relative_to(d) for d in SYSTEM_RO) else [
+            "--ro-bind", path, path
+        ]  # fmt: skip
+        inner = [path, "--dev-bind", "/", "/", "--unshare-net", "--unshare-pid"]
+        inner += ["--proc", "/proc", "--", "/bin/sh", "-c", "exit 0"]
         probe = subprocess.run(
-            [path, "--unshare-all", *system_args(), "--", "/bin/sh", "-c", "exit 0"],
+            [path, "--unshare-all", *system_args(), *visible, "--", *inner],
             capture_output=True,
             text=True,
             timeout=30,
         )
         if probe.returncode != 0:
             raise EnvironmentRefused(
-                f"bubblewrap cannot create a sandbox here: {probe.stderr.strip()[:200]}"
+                "bubblewrap cannot create the trial sandbox and its nested shell sandbox here: "
+                f"{probe.stderr.strip()[:200]}"
             )
         _probed[path] = path
     return path

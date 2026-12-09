@@ -246,3 +246,20 @@ def test_given_no_bubblewrap_when_a_trial_would_start_then_the_round_is_refused_
     assert "bubblewrap" in data["error"]
     assert not list((tmp_path / "rec" / "runs").glob("*/artifacts/a/1/transcript.jsonl"))
     assert [(e.state, e.actual_usd) for e in ledger(tmp_path).entries] == [("settled", 0.0)]
+
+
+def test_given_bubblewrap_that_cannot_build_both_layers_when_a_trial_would_start_then_the_round_is_refused(
+    tmp_path: Path, isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evalratchet import sandbox
+
+    bindir = install_fake(tmp_path, monkeypatch, {"result": "HELLO-7"})
+    fake_bwrap = bindir / "bwrap"
+    fake_bwrap.write_text("#!/bin/sh\necho 'No permissions to create new namespace' >&2\nexit 1\n")
+    fake_bwrap.chmod(0o755)
+    monkeypatch.setattr(sandbox, "_probed", {})
+    cfg = paid_project(tmp_path, monkeypatch, "claude-cli", CASE)
+    code, data = run(cfg)
+    assert code == 2
+    assert "nested shell sandbox" in data["error"]
+    assert not list((tmp_path / "rec" / "runs").glob("*/artifacts/a/1/transcript.jsonl"))
