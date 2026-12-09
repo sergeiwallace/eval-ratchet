@@ -240,6 +240,11 @@ class AdmissionReading(Strict):
     output: str = Field(max_length=ADMISSION_OUTPUT_MAX)
 
 
+class RestoredPath(Strict):
+    path: str = Field(min_length=1)  # relative to the trial's clone
+    sha256: Sha256  # of the bytes written there from the pinned commit (a link: its target)
+
+
 class GraderResult(Strict):
     type: str
     passed: bool | None
@@ -256,6 +261,14 @@ class GraderResult(Strict):
     same_family: bool | None = None
     # The digest a calibration label names this judged item by (criterion and responses).
     item_sha256: Sha256 | None = None
+    # The protected files the engine restored in the clone from the pinned commit before this
+    # grader read it (contract section 4.1); empty when it does not read the clone.
+    restored_paths: list[RestoredPath] = Field(default_factory=list)
+    # A best-effort hint drawn from a `command` grader's argv words only: paths they name that
+    # exist at the pinned commit but no `[integrity] protected_paths` entry covers, so the trial
+    # could have rewritten them. A file a script sources or imports never shows here;
+    # `protected_paths` is the author's declared dependency closure and must list it.
+    unprotected_paths: list[str] = Field(default_factory=list)
 
 
 class RoundRecord(Record):

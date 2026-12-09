@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -209,6 +211,17 @@ class Integrity(Section):
 
     protected_paths: list[str] = Field(default_factory=list)
 
+    @field_validator("protected_paths")
+    @classmethod
+    def _no_globs(cls, paths: list[str]) -> list[str]:
+        for raw in paths:
+            if any(ch in raw for ch in "*?["):
+                raise ValueError(
+                    f"{raw!r} holds a glob character; entries are literal paths, so list each "
+                    "path or name the directory that holds them"
+                )
+        return paths
+
 
 class Logging(Section):
     format: Literal["json", "console"] = "json"
@@ -305,6 +318,21 @@ class Config(Section):
     def integrity_paths(self) -> list[Path]:
         return [(self.root / home_path(p)).resolve() for p in self.integrity.protected_paths]
 
+    def clone_protected_paths(self) -> list[str]:
+        """The `[integrity] protected_paths` entries inside the config's repository, relative to
+        its root, as written and as resolved: what the engine restores in a trial's clone of
+        that repository before a grader reads it (contract section 4.1)."""
+        root = self.repo_root
+        if root is None:
+            return []
+        found: set[str] = set()
+        for raw in self.integrity.protected_paths:
+            named = self.root / home_path(raw)
+            for path in (Path(os.path.abspath(named)), named.resolve()):
+                if path != root and path.is_relative_to(root):
+                    found.add(path.relative_to(root).as_posix())
+        return sorted(found)
+
     def suite(self, name: str) -> Suite:
         for suite in self.suites:
             if suite.name == name:
@@ -350,6 +378,124 @@ def find_config(start: Path | None = None) -> Path:
     raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent; run `evalratchet init`")
 
 
+def covers(prefix: str, rel: str) -> bool:
+    """Whether the repository-relative path `rel` is `prefix` or lies under it."""
+    return rel == prefix or rel.startswith(prefix + "/")
+
+
+MAX_LINK_HOPS = 40  # the kernel's own limit on links in one path resolution
+_PATH_OPEN = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def resolve_chain(root: Path, rel: str) -> tuple[str, list[str], bool] | None:
+    """Resolve `rel` inside the tree at `root` the way the kernel would, one component at a time
+    from directory descriptors opened with O_NOFOLLOW, reading each link it meets and never
+    following one implicitly. Returns (the terminal path, every link passed through in order,
+    whether the terminal exists), or None when the chain leaves the tree, names an absolute
+    target or passes more than MAX_LINK_HOPS links."""
+    fds = [os.open(root, _PATH_OPEN)]
+    names: list[str] = []
+    links: list[str] = []
+    pending = list(reversed(rel.split("/")))
+    try:
+        while pending:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not names:
+                    return None
+                names.pop()
+                os.close(fds.pop())
+                continue
+            try:
+                st = os.stat(part, dir_fd=fds[-1], follow_symlinks=False)
+            except FileNotFoundError:
+                rest = [p for p in reversed(pending) if p not in ("", ".")]
+                if ".." in rest:
+                    return None
+                return "/".join([*names, part, *rest]), links, False
+            here = "/".join([*names, part])
+            if stat.S_ISLNK(st.st_mode):
+                links.append(here)
+                target = os.readlink(part, dir_fd=fds[-1])
+                if target.startswith("/") or len(links) > MAX_LINK_HOPS:
+                    return None
+                pending.extend(reversed(target.split("/")))
+                continue
+            if not pending:
+                return here, links, True
+            if not stat.S_ISDIR(st.st_mode):
+                return None
+            fds.append(os.open(part, _PATH_OPEN, dir_fd=fds[-1]))
+            names.append(part)
+        return "/".join(names), links, True
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def chain_problem(root: Path, link: str, rels: list[str], written: set[str] | None) -> str | None:
+    """Why a protected link at `link` is not safe to grade through, or None when it is: its
+    terminal target and every link on the way must be under a protected path and, against the
+    pinned tree (`written` given), each restored by the engine."""
+    chain = resolve_chain(root, link)
+    if chain is None:
+        return "cannot be resolved inside the repository"
+    terminal, links, exists = chain
+    if not exists:
+        return f"resolves to {terminal!r}, which does not exist"
+    for path in [*links, terminal]:
+        if not any(covers(r, path) for r in rels):
+            return f"resolves through {path!r}, which no protected path covers"
+    if written is not None:
+        for path in links:
+            if path not in written:
+                return f"resolves through {path!r}, which the restore does not write"
+        if not any(covers(terminal, w) for w in written):
+            return f"resolves to {terminal!r}, which the restore does not write"
+    return None
+
+
+def _links_under(path: Path) -> list[Path]:
+    if path.is_symlink():
+        return [path]
+    found = []
+    if path.is_dir():
+        for dirpath, dirnames, filenames in os.walk(path):
+            found += [Path(dirpath) / n for n in [*dirnames, *filenames]
+                      if (Path(dirpath) / n).is_symlink()]  # fmt: skip
+    return found
+
+
+def _check_protected(cfg: Config, cfg_path: Path) -> None:
+    """Refuse a protected path that is the repository root, since restoring it before grading
+    would undo the trial's own work and the key names the files a grader depends on, and a
+    symlink at or under a protected path whose target no protected path covers, since a grader
+    reading through it would read bytes the restore does not write."""
+    root = cfg.repo_root
+    if root is None:
+        return
+    for raw in cfg.integrity.protected_paths:
+        named = cfg.root / home_path(raw)
+        if root in (Path(os.path.abspath(named)), named.resolve()):
+            raise ConfigError(
+                f"{cfg_path}: integrity.protected_paths: {raw!r} is the repository root; list "
+                "the check scripts and the files they read instead"
+            )
+    rels = cfg.clone_protected_paths()
+    for rel in rels:
+        for link in _links_under(root / rel):
+            name = link.relative_to(root).as_posix()
+            problem = chain_problem(root, name, rels, None)
+            if problem is not None:
+                raise ConfigError(
+                    f"{cfg_path}: integrity.protected_paths: {name!r} is a symlink to "
+                    f"{os.readlink(link)!r} that {problem}; protect every link and the target "
+                    "it reaches, or replace the link"
+                )
+
+
 def load_config(path: str | Path | None = None) -> Config:
     """Read and check the config. Raises ConfigError naming the file and the bad field."""
     cfg_path = home_path(str(path)).resolve() if path else find_config()
@@ -377,6 +523,7 @@ def load_config(path: str | Path | None = None) -> Config:
                 f"{cfg_path}: suites.{suite.name}.negative_control: {control!r} is not another "
                 "configured suite"
             )
+    _check_protected(cfg, cfg_path)
     clause_ids = [c.id for c in cfg.ablation.clauses]
     if len(set(clause_ids)) != len(clause_ids):
         raise ConfigError(f"{cfg_path}: ablation.clauses: clause ids must be unique")

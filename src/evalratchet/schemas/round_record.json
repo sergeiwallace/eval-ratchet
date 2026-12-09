@@ -324,6 +324,13 @@
           "default": null,
           "title": "Presentation Order"
         },
+        "restored_paths": {
+          "items": {
+            "$ref": "#/$defs/RestoredPath"
+          },
+          "title": "Restored Paths",
+          "type": "array"
+        },
         "same_family": {
           "anyOf": [
             {
@@ -339,6 +346,13 @@
         "type": {
           "title": "Type",
           "type": "string"
+        },
+        "unprotected_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unprotected Paths",
+          "type": "array"
         }
       },
       "required": [
@@ -347,6 +361,27 @@
         "blocking"
       ],
       "title": "GraderResult",
+      "type": "object"
+    },
+    "RestoredPath": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "RestoredPath",
       "type": "object"
     }
   },
