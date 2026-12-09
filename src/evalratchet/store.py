@@ -256,6 +256,16 @@ class Store:
                 return True
         return False
 
+    def verified_marks(self, run_id: str) -> tuple[bool, bool]:
+        """Verify the run's chain and signatures (ChainBroken otherwise), then return whether it
+        is draft and whether it is advisory, from the verified records and the SuiteRun. A flag
+        on either counts, so clearing the unsigned SuiteRun's does not clear the run's."""
+        self.verify(run_id)
+        run = self.read_suite_run(run_id)
+        records = self.read_records(run_id)
+        draft = run.draft or any(r.draft for r in records)
+        return draft, run.advisory or any(r.advisory for r in records)
+
     def refuse_draft(self, run_id: str, role: str) -> None:
         """Raise DraftRefused for a draft run: nothing a draft writes is compared, re-run,
         counted as a round or used to calibrate."""

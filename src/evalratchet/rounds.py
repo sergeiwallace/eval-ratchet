@@ -24,16 +24,22 @@ def _comparisons(store: Store) -> list[Comparison]:
 
 
 def not_a_round(store: Store, cmp: Comparison, controls: set[str]) -> str | None:
-    """Why a stored comparison is not a round of its own, or None when it is one."""
+    """Why a stored comparison is not a round of its own, or None when it is one.
+
+    Both runs are verified first, as `verify` checks them (ChainBroken, exit 2, on any break),
+    and draft and advisory are read from the verified runs, never from the comparison alone,
+    so a hand-written keep or revert naming such runs is no round.
+    """
+    marks = {r: store.verified_marks(r) for r in (cmp.baseline_run_id, cmp.candidate_run_id)}
     if cmp.candidate_run_id in controls:
         return "it is a negative control's comparison"
     if cmp.candidate_dimension == "plugin_arm":
         return "it measures a plugin"
-    if cmp.verdict == ADVISORY:
-        return "it is an advisory suite's comparison, which decides nothing"
-    draft = [r for r in (cmp.baseline_run_id, cmp.candidate_run_id) if store.is_draft(r)]
+    draft = [r for r, (is_draft, _) in marks.items() if is_draft]
     if draft:
         return f"it names draft run(s) {', '.join(draft)}, which no round accepts"
+    if cmp.verdict == ADVISORY:
+        return "it is an advisory suite's comparison, which decides nothing"
     return None
 
 
