@@ -21,6 +21,7 @@ dependencies = [
   "pydantic>=2.6",
   "structlog>=24.1",
   "opentelemetry-api>=1.25",
+  "cryptography>=42",
 ]
 
 [project.optional-dependencies]
@@ -30,6 +31,9 @@ otel = [
   "opentelemetry-exporter-otlp-proto-http>=1.25",
 ]
 inspect = ["inspect-ai>=0.3.296"]
+traces = [
+    "detect-secrets>=1.5",
+]
 
 [project.urls]
 Homepage = "https://github.com/sergeiwallace/evalratchet"

@@ -66,3 +66,12 @@ class EnvironmentRefused(Refusal):
 class KeyMismatch(Refusal):
     """Runs that differ outside their declared candidate dimension, or whose membership is
     missing or duplicated: `compare` refuses and names each difference."""
+
+
+class IntegrityRefused(EnvironmentRefused):
+    """A trial process could write a protected path or read the record store: the round stops
+    before any grader runs and no record is written."""
+
+
+class FixDiffRefused(Refusal):
+    """A loop-4 fix diff touches a protected eval asset, or an independent verifier failed it."""

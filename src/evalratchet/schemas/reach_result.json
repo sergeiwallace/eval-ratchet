@@ -1,0 +1,65 @@
+{
+  "additionalProperties": false,
+  "description": "One `fix reach` probe of the launch an analysis or fix agent runs under.",
+  "properties": {
+    "agent_id": {
+      "minLength": 1,
+      "title": "Agent Id",
+      "type": "string"
+    },
+    "launch_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Launch Sha256",
+      "type": "string"
+    },
+    "passed": {
+      "title": "Passed",
+      "type": "boolean"
+    },
+    "prefix": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Prefix",
+      "type": "array"
+    },
+    "protected_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Protected Sha256",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Reason",
+      "type": "string"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "result_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Result Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "result_id",
+    "agent_id",
+    "prefix",
+    "launch_sha256",
+    "protected_sha256",
+    "passed",
+    "recorded_at"
+  ],
+  "title": "ReachResult",
+  "type": "object"
+}

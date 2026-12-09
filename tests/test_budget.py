@@ -31,6 +31,7 @@ class SpendingRunner:
     """A stand-in agent runner: it spends what its settings say and logs every launch."""
 
     name = "spender"
+    reach_checked = True  # a stand-in that starts no trial process, so there is nothing to probe
 
     def __init__(self, settings: dict[str, Any]) -> None:
         self.settings = settings

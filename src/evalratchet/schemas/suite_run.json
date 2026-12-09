@@ -158,7 +158,8 @@
       "enum": [
         "round",
         "confirmation",
-        "ablation"
+        "ablation",
+        "rerun"
       ],
       "title": "Purpose",
       "type": "string"

@@ -21,9 +21,15 @@ _API = {
     "report": "evalratchet.engine",
     "verify_run": "evalratchet.engine",
     "compare_runs": "evalratchet.compare",
+    "rerun_comparison": "evalratchet.compare",
     "require_promotable": "evalratchet.records",
     "useful_rounds": "evalratchet.rounds",
     "mark_useful": "evalratchet.rounds",
+    "DETERRENCE_SENTENCE": "evalratchet.integrity",
+    "fix_brief_header": "evalratchet.integrity",
+    "check_fix_diff": "evalratchet.integrity",
+    "record_verdict": "evalratchet.integrity",
+    "fix_gate": "evalratchet.integrity",
 }
 
 __all__ = ["__version__", *_API]

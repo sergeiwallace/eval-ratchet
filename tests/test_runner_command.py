@@ -11,6 +11,7 @@ from evalratchet.errors import ConfigError
 from evalratchet.protocols import Runner, TrialSpec, TrialWorkspace
 from evalratchet.records import EvalCase
 from evalratchet.runners.command import CommandRunner
+from evalratchet.sandbox import Protected
 from evalratchet.store import Store
 from tests.helpers import cli, write_case, write_config
 
@@ -131,7 +132,8 @@ def test_given_a_workspace_when_run_directly_then_only_the_workspace_and_artifac
             "graders": [{"type": "exit_code", "spec": {"equals": 0}}],
         }
     )
-    ws = TrialWorkspace(clone, art, (), "0" * 40, home, case_dir)
+    nothing = Protected(write=(), read=())
+    ws = TrialWorkspace(clone, art, (), "0" * 40, home, case_dir, protected=nothing)
     res = CommandRunner({}).run_trial(case, ws, TrialSpec("r", "c", 1, 0, 0))
     assert res.exit_state == "completed" and res.exit_code == 0
     assert (clone / "made.txt").read_text() == "hi\n"

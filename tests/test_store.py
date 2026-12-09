@@ -113,3 +113,91 @@ def test_given_an_unknown_run_when_verified_then_refused(tmp_path: Path) -> None
 def test_given_a_path_traversal_run_id_when_used_then_refused(tmp_path: Path) -> None:
     with pytest.raises(Refusal, match="not a safe identifier"):
         Store(tmp_path).run_dir("../escape")
+
+
+def resign(store: Store, run_id: str, **changes) -> None:
+    """Change fields of the only record and recompute its digest, keeping its signature."""
+
+    def edit(lines):
+        rec = json.loads(lines[0])
+        rec.update(changes)
+        rec["record_sha256"] = record_digest(rec)
+        return [json.dumps(rec, sort_keys=True, separators=(",", ":"))]
+
+    rewrite_lines(store, run_id, edit)
+
+
+def test_given_appended_records_when_read_then_each_is_signed_by_the_runner_key(
+    tmp_path: Path,
+) -> None:
+    store, run_id, _ = filled_store(tmp_path)
+    writer = store.signer().writer_id
+    key = tmp_path / "records" / "keys" / "runner.key"
+    assert key.stat().st_mode & 0o777 == 0o600
+    assert not key.is_relative_to(store.run_dir(run_id))
+    for rec in store.read_records(run_id):
+        assert rec.writer_id == writer
+        assert rec.signature and rec.signature.startswith("ed25519:")
+
+
+def test_given_a_stripped_signature_when_verified_then_the_run_is_refused(tmp_path: Path) -> None:
+    store, run_id, _ = filled_store(tmp_path, n=1)
+    resign(store, run_id, signature=None)
+    with pytest.raises(ChainBroken, match="line 1 has no signature"):
+        store.verify(run_id)
+
+
+def test_given_a_record_written_before_signing_when_verified_then_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    store, run_id, _ = filled_store(tmp_path, n=1)
+    resign(store, run_id, signature=None, writer_id=None)
+    with pytest.raises(ChainBroken, match="unsigned records are refused"):
+        store.verify(run_id)
+
+
+def test_given_a_missing_writer_identity_when_verified_then_the_run_is_refused(
+    tmp_path: Path,
+) -> None:
+    store, run_id, _ = filled_store(tmp_path, n=1)
+    resign(store, run_id, writer_id=None)
+    with pytest.raises(ChainBroken, match="line 1 has no writer identity"):
+        store.verify(run_id)
+
+
+def test_given_an_unknown_writer_identity_when_verified_then_the_run_is_refused(
+    tmp_path: Path,
+) -> None:
+    store, run_id, _ = filled_store(tmp_path, n=1)
+    resign(store, run_id, writer_id="ed25519-" + "0" * 16)
+    with pytest.raises(ChainBroken, match="not a writer of this store"):
+        store.verify(run_id)
+
+
+def test_given_a_payload_rehashed_after_signing_when_verified_then_the_signature_fails(
+    tmp_path: Path,
+) -> None:
+    store, run_id, _ = filled_store(tmp_path, n=1)
+    resign(store, run_id, outcome="fail")
+    with pytest.raises(ChainBroken, match="signature does not verify"):
+        store.verify(run_id)
+
+
+def test_given_a_signature_from_another_key_when_verified_then_the_run_is_refused(
+    tmp_path: Path,
+) -> None:
+    store, run_id, _ = filled_store(tmp_path, n=1)
+    (rec,) = store.read_records(run_id)
+    forged = Store(tmp_path / "other").signer().sign(rec.record_sha256)
+    resign(store, run_id, signature=forged)
+    with pytest.raises(ChainBroken, match="signature does not verify"):
+        store.verify(run_id)
+
+
+def test_given_two_stores_when_signers_are_made_then_each_has_its_own_identity(
+    tmp_path: Path,
+) -> None:
+    first = Store(tmp_path / "a").signer().writer_id
+    again = Store(tmp_path / "a").signer().writer_id
+    other = Store(tmp_path / "b").signer().writer_id
+    assert first == again != other

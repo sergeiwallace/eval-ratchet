@@ -130,6 +130,13 @@ class Gate(Section):
     blocking: bool = False
 
 
+class Integrity(Section):
+    """Paths a loop-4 fix diff and a trial process must not change, beyond those the rest of the
+    config already names (the config file, cases_dir, seal.exclude_paths, graders, records)."""
+
+    protected_paths: list[str] = Field(default_factory=list)
+
+
 class Logging(Section):
     format: Literal["json", "console"] = "json"
     level: Literal["debug", "info", "warning", "error"] = "info"
@@ -154,6 +161,7 @@ class Config(Section):
     judges: Judges = Field(default_factory=Judges)
     waivers: Waivers = Field(default_factory=Waivers)
     gate: Gate = Field(default_factory=Gate)
+    integrity: Integrity = Field(default_factory=Integrity)
     logging: Logging = Field(default_factory=Logging)
     telemetry: Telemetry = Field(default_factory=Telemetry)
 
@@ -196,6 +204,10 @@ class Config(Section):
         if not self.seal.scratch_root:
             return None
         return home_path(self.seal.scratch_root).resolve()
+
+    @property
+    def integrity_paths(self) -> list[Path]:
+        return [(self.root / home_path(p)).resolve() for p in self.integrity.protected_paths]
 
     def suite(self, name: str) -> Suite:
         for suite in self.suites:
