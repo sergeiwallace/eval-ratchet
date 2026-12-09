@@ -38,7 +38,7 @@ def not_a_round(store: Store, cmp: Comparison, controls: set[str]) -> str | None
     draft = [r for r, (is_draft, _) in marks.items() if is_draft]
     if draft:
         return f"it names draft run(s) {', '.join(draft)}, which no round accepts"
-    if cmp.verdict == ADVISORY:
+    if cmp.verdict == ADVISORY or any(advisory for _, advisory in marks.values()):
         return "it is an advisory suite's comparison, which decides nothing"
     return None
 

@@ -6,6 +6,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from evalratchet.records import Comparison
 from evalratchet.store import Store
 from tests.helpers import cli_json
@@ -61,3 +63,22 @@ def test_given_a_draft_run_whose_flags_were_cleared_when_rounds_mark_useful_or_r
         "review-revert", cid, "--outcome", "upheld", "--by", "maintainer", "--config", str(cfg)
     )
     assert (code, "payload digest changed" in data.get("error", "")) == (2, True)
+
+
+@pytest.mark.parametrize("run_flag", [True, False], ids=["run-and-records", "records-only"])
+def test_given_a_forged_keep_naming_advisory_runs_when_rounds_or_mark_useful_read_it_then_it_is_no_round(
+    tmp_path: Path, run_flag: bool
+) -> None:
+    cfg, store = compare_project(tmp_path, extra=AUTHORITIES)
+    flags = {"advisory": True}
+    fixture_run(store, "base", {"a": "ppp"}, advisory=run_flag, record_fields=flags)
+    fixture_run(
+        store, "cand", {"a": "ppp"}, arm="candidate", minute=5, advisory=run_flag,
+        record_fields=flags,
+    )  # fmt: skip
+    cid = forge(store)
+    code, data = cli_json("rounds", "--config", str(cfg))
+    assert code == 0
+    assert (data["rounds"], data["useful"]) == (0, 0)
+    code, data = mark(cfg, cid)
+    assert (code, "advisory" in data.get("error", "")) == (2, True)
