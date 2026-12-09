@@ -24,6 +24,13 @@ uv tool install git+https://github.com/sergeiwallace/evalratchet
 uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet"
 ```
 
+To pin a release, install its tag; each tag also has a GitHub Release with the wheel and sdist:
+
+```bash
+uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet@v0.2.0"
+# or, in a project: uv add "evalratchet @ git+https://github.com/sergeiwallace/evalratchet" --tag v0.2.0
+```
+
 Once evalratchet is published to PyPI the same install is `uv tool install 'evalratchet[mcp,otel]'`.
 The extras are optional: `mcp` for `evalratchet mcp`, `otel` for OTLP export, `inspect` for
 the Inspect AI runner, and `traces` for `evalratchet trace`. Every agent and command trial needs
