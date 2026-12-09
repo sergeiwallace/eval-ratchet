@@ -544,3 +544,83 @@ def test_given_a_valid_round_and_a_negative_control_with_a_bad_pinned_link_when_
     assert code == 2, data
     assert "'checks/run.sh' is a symlink at the pinned commit" in data["error"]
     assert [p.store.read_records(r) for r in p.store.run_ids()] in ([], [[]], [[], []])
+
+
+def test_given_a_protected_directory_without_its_read_bit_when_restored_then_the_restore_succeeds(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"checks/a.sh": "exit 0\n"},
+        ["checks"],
+        "printf 'exit 1\\n' > checks/a.sh && touch checks/added && chmod 300 checks",
+        ["sh", "-c", "test ! -e checks/added && sh checks/a.sh"],
+    )
+
+    record = repo.record()
+
+    assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+
+
+def test_given_an_unreadable_directory_swapped_for_a_link_before_the_o_path_open_when_restored_then_no_mode_change_lands_outside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = Repo(tmp_path, {"checks/a.sh": "exit 0\n"}, ["checks"], "chmod 100 checks", ["true"])
+    locked = repo.outside / "locked"
+    locked.mkdir(mode=0o100)
+    real_open = os.open
+    swapped: list[str] = []
+
+    def swap_on_refused_read(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        try:
+            return real_open(path, flags, *args, **kwargs)
+        except PermissionError:
+            dir_fd = kwargs.get("dir_fd")
+            if path == "checks" and dir_fd is not None and not swapped:
+                os.rename(path, "checks.moved", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                os.symlink(str(locked), path, dir_fd=dir_fd)
+                swapped.append(path)
+            raise
+
+    monkeypatch.setattr(os, "open", swap_on_refused_read)
+
+    code, data = repo.run()
+
+    monkeypatch.undo()
+    assert swapped == ["checks"]
+    assert code == 2, data
+    assert stat.S_IMODE(locked.stat().st_mode) == 0o100
+    locked.chmod(0o700)
+
+
+def link_chain(repo: Repo, hops: int) -> str:
+    """`checks/l0 -> l1 -> ... -> real.sh`: resolving `checks/l0` passes `hops` links."""
+    for i in range(hops):
+        target = f"l{i + 1}" if i + 1 < hops else "real.sh"
+        (repo.root / "checks" / f"l{i}").symlink_to(target)
+    git(repo.root, "add", "-A")
+    git(repo.root, "commit", "-qm", f"a chain of {hops} links")
+    return git(repo.root, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("where", ["working tree", "pinned tree"])
+@pytest.mark.parametrize(("hops", "accepted"), [(40, True), (41, False)])
+def test_given_a_protected_link_chain_at_the_hop_limit_when_run_then_40_links_pass_and_41_are_refused(
+    tmp_path: Path, where: str, hops: int, accepted: bool
+) -> None:
+    repo = Repo(tmp_path, {"checks/real.sh": "exit 0\n"}, ["checks"], "true", ["sh", "checks/l0"])
+    repo.commit = link_chain(repo, hops)
+    if where == "pinned tree":
+        for i in range(hops):
+            (repo.root / "checks" / f"l{i}").unlink()
+        git(repo.root, "commit", "-qam", "no chain at the head")
+
+    code, data = repo.run()
+
+    if accepted:
+        assert code == 0, data
+        (record,) = repo.store.read_records(data["run"]["run_id"])
+        assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+    else:
+        assert code == 2, data
+        assert "'checks/l0' is a symlink" in data["error"]
