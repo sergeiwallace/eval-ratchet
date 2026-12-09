@@ -1,0 +1,27 @@
+schema_version = 1
+case_id = "writes-report"
+summary = "make_report.sh writes out/report.txt with a status line"
+origin = { type = "lesson", ref = "evalratchet example suite" }
+author = { id = "evalratchet-template", kind = "agent", family = "claude" }
+# No [command] table: the command runner runs the prompt with bash -c.
+prompt = "bash make_report.sh"
+workspace = { fixture = "fixture" }
+
+[[graders]]
+type = "file_exists"
+spec = { path = "out/report.txt" }
+
+[[graders]]
+type = "regex"
+spec = { target = "file", path = "out/report.txt", pattern = "^status: ok$" }
+
+[[graders]]
+type = "command"
+spec = { argv = ["test", "-s", "out/report.txt"] }
+
+[validation]
+reference_passes = true
+null_fails = true
+adversarial_solutions = [{ id = "wrong-status", expected_failure = "regex", observed_failure = "regex" }]
+task_validity_review = { reviewer = "pending-maintainer-review", reviewer_kind = "human", rubric_version = "1", no_unstated_requirements = true, reviewed_at = "2026-12-09T02:32:56Z" }
+validated_at = "2026-12-09T02:33:02Z"

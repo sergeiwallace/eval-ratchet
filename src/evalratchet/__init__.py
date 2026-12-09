@@ -1,3 +1,33 @@
-"""evalratchet: keep a harness change only when no reliable eval case got worse."""
+"""evalratchet: keep a harness change only when no reliable eval case got worse.
+
+Python API (contract section 9)::
+
+    from evalratchet import load_config, run_suite, report, verify_run
+
+    cfg = load_config("evalratchet.toml")
+    run = run_suite(cfg, suite="example", arm="baseline")
+"""
+
+from __future__ import annotations
+
+from typing import Any
 
 __version__ = "0.1.0"
+
+_API = {
+    "load_config": "evalratchet.config",
+    "run_suite": "evalratchet.engine",
+    "report": "evalratchet.engine",
+    "verify_run": "evalratchet.engine",
+    "compare_runs": "evalratchet.engine",
+}
+
+__all__ = ["__version__", *_API]
+
+
+def __getattr__(name: str) -> Any:
+    if name in _API:
+        from importlib import import_module
+
+        return getattr(import_module(_API[name]), name)
+    raise AttributeError(f"module 'evalratchet' has no attribute {name!r}")
