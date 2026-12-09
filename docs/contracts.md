@@ -1068,6 +1068,15 @@ indeterminate. A judge whose `family` is the case author's (section 11's family 
 unknown family counts as the same) is marked `same_family` and is
 advisory.
 
+Pairwise judging compares a trial's response with the case's fixed reference, not the
+candidate's response with the baseline's, by design. Keep or revert is decided per case from the
+two arms' pass counts over their trials, with the confirmation run and the one-sided bounds of
+section 5.1. A judge that grades every trial against the same reference turns each trial into one
+more pass or fail, so its verdicts enter those statistics like any grader's and the bounds hold.
+A judge that picked the better of two arms would give one preference per case, outside the trial
+counts, and a keep resting on it would skip the confirmation the bounds require. Arm-against-arm
+judging is not offered.
+
 ### 13.3 Calibration and the report
 
 `evalratchet calibrate JUDGE` takes a configured judge name (its current id) or a judge id, the
