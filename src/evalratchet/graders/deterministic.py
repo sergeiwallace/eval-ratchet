@@ -58,6 +58,7 @@ def _inside_clone(workspace: TrialWorkspace, rel: str) -> Path | None:
 class _Base:
     type: str
     deterministic = True
+    reads_clone = True  # the engine restores protected paths in the clone before it grades
     spec_model: type[Spec]
 
     def validate_spec(self, spec: dict[str, Any]) -> Spec:
@@ -69,6 +70,7 @@ class _Base:
 
 class ExitCodeGrader(_Base):
     type = "exit_code"
+    reads_clone = False
     spec_model = ExitCodeSpec
 
     def grade(
