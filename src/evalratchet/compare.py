@@ -862,14 +862,15 @@ def ablation(
     if dim not in ABLATION_DIMENSIONS:
         refusals.append(f"ablation: candidate dimension {dim!r} cannot leave a clause out")
         return cmp.model_copy(update={"refusals": refusals})
-    latest: dict[str, SuiteRun] = {}
+    # The first complete run per clause decides it, so a later rerun cannot replace its result.
+    first: dict[str, SuiteRun] = {}
     for run in stored_runs(store):
         clause_id = run.ablation_clause
         if run.purpose != "ablation" or run.comparison_id != cid or run.state != "complete":
             continue
-        if clause_id and (clause_id not in latest or _recency(run) > _recency(latest[clause_id])):
-            latest[clause_id] = run
-    existing = {clause_id: run.run_id for clause_id, run in latest.items()}
+        if clause_id and (clause_id not in first or _recency(run) < _recency(first[clause_id])):
+            first[clause_id] = run
+    existing = {clause_id: run.run_id for clause_id, run in first.items()}
     full = _solved(cand)
     entries = []
     for clause in clauses:
@@ -958,7 +959,8 @@ def reduce(
 
 
 def _reduced_run(store: Store, cid: str, dim: str, want: str | None) -> str | None:
-    """The newest complete reduced-candidate round for this comparison at this value."""
+    """The first finished reduced-candidate round for this comparison at this value; a later
+    rerun cannot replace its result."""
     found = [
         run
         for run in stored_runs(store)
@@ -967,7 +969,7 @@ def _reduced_run(store: Store, cid: str, dim: str, want: str | None) -> str | No
         and {r.comparability_key.model_dump().get(dim) for r in store.read_records(run.run_id)}
         == {want}
     ]
-    return max(found, key=_recency).run_id if found else None
+    return min(found, key=_recency).run_id if found else None
 
 
 def _reduced_comparison(

@@ -241,3 +241,20 @@ def test_given_ablation_clauses_and_a_negative_control_when_a_keep_is_confirmed_
     control_cid = compare(p.cfg, base, cand)[1]["negative_control"]["comparison_id"]
     control = json.loads(p.store.comparison_path(control_cid).read_text(encoding="utf-8"))
     assert control["ablation"] is None
+
+
+def test_given_two_complete_ablation_runs_of_one_clause_when_compared_then_the_first_decides_and_a_rerun_cannot_revive_a_dead_clause(
+    tmp_path: Path,
+) -> None:
+    extra = '\n[ablation]\nclauses = [{ id = "x", without = "x" }, { id = "y", without = "y" }]\n'
+    cfg, store = compare_project(tmp_path, extra=extra)
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "ppp"}, arm="candidate", minute=5)
+    abl = {"purpose": "ablation", "comparison_id": "base__cand"}
+    fixture_run(store, "x-first", {"a": "ppp"}, minute=10, ablation_clause="x", **abl)
+    fixture_run(store, "x-rerun", {"a": "fff"}, minute=20, ablation_clause="x", **abl)
+    fixture_run(store, "y-run", {"a": "fff"}, minute=10, ablation_clause="y", **abl)
+    code, data = compare(cfg, "base", "cand")
+    entries = {e["clause_id"]: e for e in data["ablation"]}
+    assert (entries["x"]["run_id"], entries["x"]["verdict_changed"]) == ("x-first", False)
+    assert (code, data["verdict"]) == (3, "keep-provisional")

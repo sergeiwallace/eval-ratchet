@@ -516,8 +516,10 @@ severity (`keep` < `keep-with-waiver` < `keep-provisional` < `hold-for-confirmat
 more `[ablation] clauses` and a `keep` or `keep-with-waiver`, `compare --confirm` runs the
 candidate once per clause with that clause left out (`harness_commit` or `artifact_digest`
 dimensions only); a clause whose removal changes no case's solved state is reported dead
-(`verdict_changed = false`). The comparison of a negative-control run and that of a reduced
-candidate are not ablated.
+(`verdict_changed = false`). The first complete ablation run of a clause decides it, and the
+first finished reduced-candidate round decides the reduction, so a rerun never replaces a
+result. The comparison of a negative-control run and that of a reduced candidate are not
+ablated.
 
 A keep with one or more dead clauses is `keep-provisional` (exit 3, never promotable, the
 candidate run stays `complete` and so is no baseline) until the reduced candidate keeps. The
