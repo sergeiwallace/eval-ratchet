@@ -5,7 +5,7 @@ description = "Config-driven eval engine that keeps a coding-agent harness chang
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 keywords = ["evals", "agents", "harness", "reliability", "mcp", "llm"]
 classifiers = [
   "Programming Language :: Python :: 3",

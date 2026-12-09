@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from evalratchet import __version__
 from evalratchet.store import Store
 from tests.helpers import cli, write_case, write_config
 
@@ -65,7 +66,9 @@ def test_given_an_inspect_task_when_a_suite_runs_k_trials_then_one_launch_scores
     assert sorted(r.trial for r in records) == [1, 2, 3]
     assert {r.outcome for r in records} == {"pass"}
     assert {r.comparability_key.agent_model for r in records} == {"mockllm/model"}
-    assert {r.comparability_key.resource_limits["runner"] for r in records} == {"inspect@0.1.0"}
+    assert {r.comparability_key.resource_limits["runner"] for r in records} == {
+        f"inspect@{__version__}"
+    }
     assert len({r.dependence.process_id for r in records}) == 1
     logs = list((tmp_path / "rec" / "runs" / run_id).glob("artifacts/a/*/inspect-log/*.json"))
     assert len(logs) == 1

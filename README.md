@@ -24,6 +24,15 @@ uv tool install git+https://github.com/sergeiwallace/evalratchet
 uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet"
 ```
 
+To pin a release, install its tag; each tag also has a GitHub Release with the wheel and sdist.
+A git tag is installable as soon as it is pushed, but its GitHub Release is created only after the
+tag's gate passes, so pin a tag only once its Release exists:
+
+```bash
+uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet@v0.2.0"
+# or, in a project: uv add "evalratchet @ git+https://github.com/sergeiwallace/evalratchet" --tag v0.2.0
+```
+
 Once evalratchet is published to PyPI the same install is `uv tool install 'evalratchet[mcp,otel]'`.
 The extras are optional: `mcp` for `evalratchet mcp`, `otel` for OTLP export, `inspect` for
 the Inspect AI runner, and `traces` for `evalratchet trace`. Every agent and command trial needs
@@ -56,6 +65,14 @@ ablation clauses configured, a keep is `keep-provisional` until every clause has
 result and, when one is dead, until the candidate without it keeps too. Exit codes
 are listed in [docs/contracts.md](docs/contracts.md#7-cli). `evalratchet report --compare
 <baseline>__<candidate> --format markdown` prints a short report for a pull request.
+
+When a case's `command` grader runs a check script from the repository under test, that script
+must already exist at the baseline commit. It runs from each arm's own clone, and the case set is
+removed from that clone, so land the script on the baseline first as its own bootstrap commit and
+list it in `[integrity] protected_paths`. Otherwise the baseline grades 0 of N and the first
+comparison measures adding the script. An agent trial can still rewrite its clone's copy before
+grading, a known gap described in
+[docs/contracts.md](docs/contracts.md#41-where-a-check-script-lives).
 
 ## The four loops
 
