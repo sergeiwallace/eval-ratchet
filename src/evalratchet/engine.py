@@ -9,8 +9,7 @@ import secrets
 import shutil
 import subprocess
 import uuid
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,13 +43,8 @@ from evalratchet.records import (
     canonical_json,
     sha256_text,
 )
-from evalratchet.seal import (
-    fixture_commit,
-    neutral_dir,
-    resolve_commit,
-    scratch_base,
-    sealed_clone,
-)
+from evalratchet.sandbox import Protected
+from evalratchet.seal import SealStore, resolve_commit, seal_store
 from evalratchet.store import Store, new_run_id
 
 ADMIT, HOLD = 0, 2
@@ -97,37 +91,27 @@ def resolve_harness_commit(cfg: Config, commit: str | None) -> str | None:
         return None
 
 
-@contextmanager
 def workspace_source(
-    cfg: Config, case: LoadedCase, harness_commit: str | None
-) -> Iterator[tuple[str, str]]:
-    """Yield (clone source, pinned commit) for a case's workspace."""
+    cfg: Config, case: LoadedCase, harness_commit: str | None, seals: SealStore
+) -> tuple[str, str]:
+    """(clone source, pinned commit) for a case's workspace; a fixture is committed once a run."""
     ws = case.record.workspace
     if ws.fixture is not None:
-        base = neutral_dir(scratch_base(cfg.scratch_path))
-        try:
-            src = base / "src"
-            sha = fixture_commit(case.case_dir / ws.fixture, src)
-            yield str(src), sha
-        finally:
-            shutil.rmtree(base, ignore_errors=True)
-        return
+        return seals.fixture(case.case_dir / ws.fixture, cfg.scratch_path)
     if ws.repo == SELF_REPO:
         if cfg.repo_root is None:
             raise Refusal(f"case {case.case_id}: @self needs the config inside a git repository")
         if ws.commit == CANDIDATE_COMMIT:
             if harness_commit is None:
                 raise Refusal(f"case {case.case_id}: @candidate has no commit to resolve")
-            yield str(cfg.repo_root), harness_commit
-        else:
-            yield str(cfg.repo_root), resolve_commit(cfg.repo_root, ws.commit or "")
-        return
+            return str(cfg.repo_root), harness_commit
+        return str(cfg.repo_root), resolve_commit(cfg.repo_root, ws.commit or "")
     if ws.commit == CANDIDATE_COMMIT:
         raise Refusal(f'case {case.case_id}: @candidate is only valid with repo = "@self"')
     repo = ws.repo or ""
     if "://" not in repo and not repo.startswith("git@"):
         repo = str((cfg.root / repo).resolve())
-    yield repo, ws.commit or ""
+    return repo, ws.commit or ""
 
 
 def read_admission(cfg: Config) -> AdmissionReading | None:
@@ -212,8 +196,12 @@ def execute_trial(
     overlay: Path | None = None,
     model: str | None = None,
     ledger: Ledger | None = None,
+    *,
+    seals: SealStore,
 ) -> TrialOutcome:
     """Reserve, admit, seal, run and grade one trial. Refusals become an `error` outcome.
+
+    The trial's workspace is its own copy of the run's sealed template in `seals`.
 
     A spending runner's trial launches only after the ledger reserved it: a refused reservation
     raises BudgetRefused before anything starts. The outcome's `stop` carries what must end the
@@ -235,7 +223,7 @@ def execute_trial(
     detail = ""
     try:
         result, commit, grades, control_grades = _run_sealed(
-            cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings
+            cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings, seals
         )
     except Refusal as exc:
         detail = str(exc)[:300]
@@ -279,6 +267,7 @@ def _run_sealed(
     overlay: Path | None,
     model: str | None,
     readings: list[AdmissionReading | None],
+    seals: SealStore,
 ) -> tuple[TrialResult, str, list[GraderResult], list[GraderResult]]:
     log = get_logger()
     reading = read_admission(cfg)
@@ -287,12 +276,10 @@ def _run_sealed(
         log.info("admission.hold", detail="trials run one at a time")
     elif reading is not None and reading.exit_code != ADMIT:
         raise SealRefused(f"admission command refused the trial (exit {reading.exit_code})")
-    with (
-        workspace_source(cfg, case, harness_commit) as (source, commit),
-        sealed_clone(
-            source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
-        ) as clone,
-    ):
+    source, commit = workspace_source(cfg, case, harness_commit, seals)
+    with seals.trial(
+        source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
+    ) as clone:
         if overlay is not None:
             shutil.copytree(
                 overlay,
@@ -308,7 +295,7 @@ def _run_sealed(
             commit=commit,
             home=clone.home,
             case_dir=case.case_dir,
-            protected=protected_targets(cfg, case.case_dir),
+            protected=_with_store(protected_targets(cfg, case.case_dir), seals),
         )
         with telemetry.trial_span(case.case_id, spec.trial, model):
             result = runner.run_trial(case.record, ws, spec)
@@ -321,6 +308,11 @@ def _run_sealed(
                 else []
             )
     return result, commit, grades, control_grades
+
+
+def _with_store(protected: Protected, seals: SealStore) -> Protected:
+    """The trial's protected paths plus the run's templates: no trial reads or writes those."""
+    return Protected(write=protected.write + seals.paths, read=protected.read + seals.paths)
 
 
 def comparability_key(
@@ -538,7 +530,7 @@ def prepare_run(
     )
 
 
-def _step(prep: PreparedRun, case: LoadedCase, t: int, index: int) -> None:
+def _step(prep: PreparedRun, case: LoadedCase, t: int, index: int, seals: SealStore) -> None:
     run = prep.run
     bind_contextvars(run_id=run.run_id, case_id=case.case_id, trial=t)
     spec = TrialSpec(
@@ -554,6 +546,7 @@ def _step(prep: PreparedRun, case: LoadedCase, t: int, index: int) -> None:
         prep.harness_commit,
         model=identity.agent_model,
         ledger=prep.ledger,
+        seals=seals,
     )
     if not isinstance(out.stop, EnvironmentRefused):
         record = prep.store.append_record(
@@ -630,7 +623,7 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
     log = get_logger()
     logging_to: str | None = None
     try:
-        with ExitStack() as spans:
+        with ExitStack() as spans, seal_store() as seals:
             for p in preps:
                 spans.enter_context(telemetry.run_span(p.run.run_id, p.run.suite, p.run.arm))
             for index, (case_id, t) in enumerate(plan):
@@ -647,7 +640,7 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
                             cases=len(p.cases),
                             trials=p.run.trial_count,
                         )
-                    _step(p, cases[case_id], t, index)
+                    _step(p, cases[case_id], t, index, seals)
             unbind_contextvars("case_id", "trial")
             for p in preps:
                 done = [

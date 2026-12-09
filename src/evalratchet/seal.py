@@ -3,7 +3,9 @@
 A trial gets a fresh clone of one pinned commit in a new directory outside every repository. The
 clone has no refs but a detached HEAD, holds no other commit, and has `seal.exclude_paths` removed
 from the work tree, the index and the object store, so `git show HEAD:evals/...` cannot read a
-case. The `block` tier's process sandbox is not built here.
+case. A run fetches each pinned commit once into a sealed template (`SealStore`) and gives each
+trial its own copy of it, checked again before the trial starts. The `block` tier's process
+sandbox is not built here.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -202,6 +205,153 @@ def verify_isolation(clone: Path, commit: str, purged: list[str]) -> None:
             raise SealRefused(f"excluded object {first} is still readable")
 
 
+def _new_base(scratch_root: Path | None, min_free_mb: int) -> Path:
+    parent = scratch_base(scratch_root)
+    check_free_space(parent, min_free_mb)
+    base = neutral_dir(parent)
+    if git_toplevel(base) is not None:
+        shutil.rmtree(base, ignore_errors=True)
+        raise SealRefused(f"trial directory {base} is inside a repository")
+    return base
+
+
+def _check_excluded_absent(clone: Path, exclude_paths: tuple[str, ...]) -> None:
+    for rel in exclude_paths:
+        target = clone / rel
+        if target.exists() or target.is_symlink():
+            raise SealRefused(f"trial copy still holds the excluded path {rel!r}")
+
+
+def _copy_tree(src: Path, dest: Path) -> None:
+    """Copy a sealed template byte for byte: a reflink where the filesystem has one, else a copy.
+
+    Never a hard link or an alternate, so nothing the trial writes reaches the template. GNU cp
+    is used where it is on PATH, since it copies a large checkout several times faster.
+    """
+    cp = shutil.which("cp")
+    if cp is not None and sys.platform == "linux":
+        out = subprocess.run(
+            [cp, "-a", "--reflink=auto", "--", str(src), str(dest)],
+            capture_output=True,
+            text=True,
+        )
+        if out.returncode != 0:
+            raise SealRefused(f"copying the sealed template failed: {out.stderr.strip()[:300]}")
+        return
+    shutil.copytree(src, dest, symlinks=True)
+
+
+@dataclass(frozen=True)
+class SealTemplate:
+    """One sealed checkout of source@commit, prepared once per run and copied for each trial."""
+
+    base: Path
+    path: Path
+    commit: str
+    exclude_paths: tuple[str, ...]
+    purged: tuple[str, ...]
+
+
+class SealStore:
+    """A run's sealed templates, one per (source, commit, exclude_paths), and its fixture repos.
+
+    Each template is fetched, checked out, purged and verified once; every trial then gets its own
+    copy (`trial`), verified again before the trial sees it and deleted after. The templates stay
+    readable by the engine until `close`, which deletes them; they live in their own neutral
+    directories beside the trial directories, never inside a trial's mounts.
+    """
+
+    def __init__(self) -> None:
+        self._templates: dict[tuple[str, str, tuple[str, ...]], SealTemplate] = {}
+        self._fixtures: dict[Path, tuple[str, str]] = {}
+        self._dirs: list[Path] = []
+
+    @property
+    def paths(self) -> tuple[Path, ...]:
+        """Every directory the store holds: its templates and fixture repositories."""
+        return tuple(self._dirs)
+
+    def fixture(self, fixture: Path, scratch_root: Path | None) -> tuple[str, str]:
+        """(source, commit) of a fixture tree, committed once per run."""
+        key = fixture.resolve()
+        if key not in self._fixtures:
+            base = neutral_dir(scratch_base(scratch_root))
+            self._dirs.append(base)
+            src = base / "src"
+            self._fixtures[key] = (str(src), fixture_commit(fixture, src))
+        return self._fixtures[key]
+
+    def template(
+        self,
+        source: str,
+        commit: str,
+        exclude_paths: list[str],
+        scratch_root: Path | None,
+        min_free_mb: int,
+    ) -> SealTemplate:
+        if not _FULL_SHA.match(commit):
+            raise SealRefused(f"pinned commit {commit!r} is not a full commit id")
+        key = (source, commit, tuple(exclude_paths))
+        if key in self._templates:
+            return self._templates[key]
+        base = _new_base(scratch_root, min_free_mb)
+        try:
+            clone = base / CLONE_DIR
+            clone.mkdir()
+            git(clone, "init", "-q")
+            git(clone, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head",
+                source, commit)  # fmt: skip
+            git(clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", commit)
+            purged = _purge_excluded(clone, exclude_paths)
+            verify_isolation(clone, commit, purged)
+        except BaseException:
+            shutil.rmtree(base, ignore_errors=True)
+            raise
+        self._dirs.append(base)
+        made = SealTemplate(base, clone, commit, key[2], tuple(purged))
+        self._templates[key] = made
+        return made
+
+    @contextmanager
+    def trial(
+        self,
+        source: str,
+        commit: str,
+        exclude_paths: list[str],
+        scratch_root: Path | None,
+        min_free_mb: int,
+    ) -> Iterator[SealedClone]:
+        """Yield the trial's own verified copy of the template; delete it on exit."""
+        tmpl = self.template(source, commit, exclude_paths, scratch_root, min_free_mb)
+        base = _new_base(scratch_root, min_free_mb)
+        try:
+            clone = base / CLONE_DIR
+            home = base / HOME_DIR
+            _copy_tree(tmpl.path, clone)
+            home.mkdir()
+            _check_excluded_absent(clone, tmpl.exclude_paths)
+            verify_isolation(clone, commit, list(tmpl.purged))
+            yield SealedClone(base=base, path=clone, home=home, commit=commit)
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+    def close(self) -> None:
+        while self._dirs:
+            shutil.rmtree(self._dirs.pop(), ignore_errors=True)
+        self._templates.clear()
+        self._fixtures.clear()
+
+
+@contextmanager
+def seal_store() -> Iterator[SealStore]:
+    """A run-scoped SealStore whose templates are deleted when the block exits, error or not."""
+    store = SealStore()
+    try:
+        yield store
+    finally:
+        store.close()
+
+
 @contextmanager
 def sealed_clone(
     source: str,
@@ -210,25 +360,9 @@ def sealed_clone(
     scratch_root: Path | None,
     min_free_mb: int,
 ) -> Iterator[SealedClone]:
-    """Yield a sealed single-commit clone of source@commit; delete it on exit."""
-    if not _FULL_SHA.match(commit):
-        raise SealRefused(f"pinned commit {commit!r} is not a full commit id")
-    parent = scratch_base(scratch_root)
-    check_free_space(parent, min_free_mb)
-    base = neutral_dir(parent)
-    try:
-        if git_toplevel(base) is not None:
-            raise SealRefused(f"trial directory {base} is inside a repository")
-        clone = base / CLONE_DIR
-        home = base / HOME_DIR
-        clone.mkdir()
-        home.mkdir()
-        git(clone, "init", "-q")
-        git(clone, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head",
-            source, commit)  # fmt: skip
-        git(clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", commit)
-        purged = _purge_excluded(clone, exclude_paths)
-        verify_isolation(clone, commit, purged)
-        yield SealedClone(base=base, path=clone, home=home, commit=commit)
-    finally:
-        shutil.rmtree(base, ignore_errors=True)
+    """Yield one sealed single-commit clone of source@commit; delete it on exit."""
+    with (
+        seal_store() as store,
+        store.trial(source, commit, exclude_paths, scratch_root, min_free_mb) as clone,
+    ):
+        yield clone

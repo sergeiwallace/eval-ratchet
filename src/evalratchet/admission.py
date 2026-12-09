@@ -35,6 +35,7 @@ from evalratchet.engine import build_runner
 from evalratchet.errors import AdmissionRefused, CaseError, ConfigError, Refusal, describe
 from evalratchet.protocols import TrialSpec
 from evalratchet.records import AdversarialResult, EvalCase, TaskValidityReview, Validation
+from evalratchet.seal import SealStore, seal_store
 from evalratchet.store import Store
 from evalratchet.vocabulary import vocabulary_hits
 
@@ -280,7 +281,17 @@ def write_validation(case_dir: Path, validation: Validation) -> None:
 
 
 def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Validation:
-    """Run reference, null and adversarial solutions; write [validation] only if all hold."""
+    """Run reference, null and adversarial solutions; write [validation] only if all hold.
+
+    Every solution's trial is its own copy of one sealed template of the case's commit.
+    """
+    with seal_store() as seals:
+        return _admit(cfg, case_dir, review, seals)
+
+
+def _admit(
+    cfg: Config, case_dir: Path, review: TaskValidityReview | None, seals: SealStore
+) -> Validation:
     from evalratchet.engine import execute_trial, resolve_harness_commit
 
     case_dir = case_dir.resolve()
@@ -313,7 +324,7 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
         artifacts.mkdir(parents=True)
         spec = TrialSpec(f"admit-{case.case_id}", case.case_id, 1, 0, 0)
         out = execute_trial(
-            cfg, case, runner, spec, artifacts, harness_commit, overlay, ledger=ledger
+            cfg, case, runner, spec, artifacts, harness_commit, overlay, ledger=ledger, seals=seals
         )
         evidence.append(trial_evidence(label, out))
         if out.stop is not None:
