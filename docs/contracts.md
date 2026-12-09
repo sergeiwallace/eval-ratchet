@@ -457,12 +457,19 @@ from the trial's own `.git`.
 clone: list each check script and every file it sources, imports or reads, or name the
 directory that holds them. The engine restores only what is listed. Entries are literal paths:
 one holding `*`, `?` or `[` refuses the config (exit 2), and so does one that is the repository
-root, whose restore would undo the trial's own work. A symlink at or under a protected path must
-name a target inside the repository that a protected path covers; config load checks the
-working tree and refuses (exit 2) naming the link, and the restore checks the pinned commit the
-same way, so the target is restored and digested beside the link.
+root, whose restore would undo the trial's own work. A symlink at or under a protected path is
+resolved hop by hop the way the kernel would, from directory descriptors opened without
+following links, so `checks/run -> safe/../evil` goes wherever `checks/safe` really points.
+Its terminal target and every link on the way must be under a protected path, and at the
+pinned commit each must also be one the restore writes and digests. Config load checks the
+working tree and refuses (exit 2) naming the link and the hop. Before a run's first trial the
+engine checks the pinned protected tree of every arm's commit, a round's negative control
+included, and refuses the same way, so no grader of any arm has read a clone first; the
+restore checks it again before each grading.
 
 - Each path is reached one real directory at a time from the clone root, never through a link.
+  Each directory is opened with O_NOFOLLOW and checked with fstat before anything else, and a
+  mode the trial took off it is given back on that descriptor, never by name.
   A protected path, or a parent directory of it, that the trial replaced with a symlink, an
   entry of another type or a hard link is removed without being followed and written fresh, so
   no write lands outside the clone or in a file linked to it.

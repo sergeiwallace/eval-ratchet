@@ -16,7 +16,9 @@
   workspaces are graded as before.
 - Breaking: config load refuses (exit 2) a `protected_paths` entry holding a glob character
   (`*`, `?`, `[`), one that is the repository root, and a symlink at or under a protected path
-  whose target no protected path inside the repository covers.
+  whose chain, resolved hop by hop, passes through or ends at a path no protected path inside the
+  repository covers. Before a run's first trial the engine checks the same at every arm's pinned
+  commit and refuses with exit 2.
 
 ## 0.2.1 (2026-12-09)
 
