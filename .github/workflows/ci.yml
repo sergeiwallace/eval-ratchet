@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Configure git identity for test repositories
+        run: |
+          git config --global user.name "evalratchet-ci"
+          git config --global user.email "ci@example.invalid"
+      - run: uv sync --all-extras
+      - run: uv run ruff format --check src tests scripts
+      - run: uv run ruff check src tests scripts
+      - run: uv run pytest
+      - run: python3 scripts/hygiene.py
