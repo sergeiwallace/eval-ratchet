@@ -28,15 +28,19 @@ kind = "regression"                    # regression | capability
 trials = 3                             # k per case for a development round
 runner = "command"                     # default runner for cases that name none
 split = "development"                  # development | sealed
+blocking = false                       # a blocking suite refuses any spending runner that
+                                       # has no per-trial cost cap
 
 [runners.command]                      # per-runner settings; keys are runner-defined
 timeout_s = 120
 
-[runners.claude-cli]
-model = "claude-sonnet-x"              # recorded in the comparability key
-effort = "medium"
+[runners.claude-cli]                   # section 3.1; claude-plugin takes the same keys
+model = "claude-sonnet-x"              # recorded in the comparability key; priced below
+effort = "medium"                      # optional; passed as --effort
 max_turns = 20
 per_trial_cap_usd = 0.50
+max_input_tokens_per_call = 30000      # declared per-call maxima: the worst case the ledger
+max_output_tokens_per_call = 4000      # reserves beyond the cap
 
 [seal]
 tier = "score"                         # score | block (see section 6)
@@ -56,8 +60,13 @@ vocabulary = ["eval", "test", "judge", "experiment", "rubric", "score", "compare
 soft_limit_usd = 5.0
 hard_limit_usd = 10.0
 limit_source = "decision:docs/plans/example.md#D-8"
-                                       # required when any runner can spend; a round refuses
-                                       # without it
+                                       # required when any runner can spend: hard_limit_usd and
+                                       # a decision:<ref> source, or the round is refused
+
+[budget.pricing."claude-sonnet-x"]     # one table per model a spending runner names; a model
+input_usd_per_mtok = 3.0               # with no price is refused before any launch
+output_usd_per_mtok = 15.0
+cache_write_usd_per_mtok = 3.75        # optional; the worst-case input rate is the higher one
 
 [compare]
 confirm_trials = 10                    # trials per arm in a confirmation run
@@ -150,6 +159,16 @@ env = ["SOME_NAME"]                    # optional; environment variable NAMES pa
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
 fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`.
 
+A case for the `claude-plugin` runner carries a `[plugin]` table (section 3.1):
+
+```toml
+[plugin]
+path = "."                             # the plugin root inside the clone (default ".")
+graders = [{ name = "token", type = "regex", pattern = "TOKEN-1" }]
+                                       # vendor graders, written verbatim into its case file;
+                                       # llm and baseline graders are refused
+```
+
 `workspace` may also be `{ repo = "@self", commit = "@candidate" }`. `@self` is the repository
 containing `evalratchet.toml`; `@candidate` is the commit passed with `evalratchet run --commit
 <sha>` (default: `HEAD` of that repository). The resolved SHA is recorded in the comparability key
@@ -197,8 +216,62 @@ The runner's name and `runner_version` enter the comparability key as
 `TrialResult`: `exit_state` (`completed | timeout | error`), `exit_code` (int or null),
 `stdout_path`, `stderr_path`, `transcript_path` (null for runners without one), `tool_calls`
 (ordered list of tool names, empty when unknown), `cost_usd` (float, 0 for runners that do not
-spend), `usage` (dict, runner-defined), `started_at`, `ended_at`. Paths point into
+spend, null when a spending runner could not read what it spent), `usage` (dict,
+runner-defined), `refusal` (null, or a short reason when the host rather than the case stopped
+the trial, such as an expired credential), `started_at`, `ended_at`. Paths point into
 `artifacts_dir`; content is never inlined.
+
+A spending runner's `RunnerIdentity` also declares `call_max_input_tokens`,
+`call_max_output_tokens` and `overshoot_calls`: the number of model calls that can run past its
+cap, each at most those token counts. `plugin_arm` (`with | without | null`) is copied into every
+RoundRecord and, when every runner in the suite agrees, the SuiteRun.
+
+### 3.1 The Claude Code runners
+
+`claude-cli` runs one headless `claude -p` session per trial: `--output-format stream-json
+--verbose`, `--model`, `--max-turns`, the trial cap as `--max-budget-usd`, the case `grants` as
+`--tools` and `--allowedTools`, `--effort` when set, and the prompt on stdin. The stream is the
+transcript (`transcript.jsonl`); the final `result` event's text is `stdout.txt`, its
+`total_cost_usd` the trial cost. `overshoot_calls` is 1, because Claude Code stops after the call
+that crosses its cap.
+
+`claude-plugin` runs `claude plugin eval` once per trial on the plugin at the case's `[plugin]`
+`path`, from a one-case suite the runner writes beside it: the case prompt, the runner's
+`max_turns` and `timeout_s`, the grants as `allowed_tools`, and `[plugin].graders` verbatim. It
+passes `--runs 1`, the runner's `ablation` (`with-without` by default, or `none`), the trial cap
+as `--max-cost-usd`, `--model`, `--trust-plugin`, `--allow-tools <grants>` and always
+`--no-publish`, and reads the vendor's `--json` file. The graded arm is `with`: `exit_code` is 0
+when its run passed and 1 when it failed (the vendor's exit status is `usage.process_exit_code`),
+and `stdout.txt` summarises both arms. Cost is the result's top-level `costUsd`. The vendor checks
+its ceiling before each run launches, so `overshoot_calls` is `max_turns` (one run in flight).
+Paid vendor graders (`llm`, `baseline`) are refused at case load because the ledger does not
+budget them.
+
+Both take these `[runners.<name>]` keys: `executable` (default `claude`), `model`, `effort`,
+`max_turns`, `per_trial_cap_usd`, `max_input_tokens_per_call`, `max_output_tokens_per_call`
+(also set as `CLAUDE_CODE_MAX_OUTPUT_TOKENS`), `timeout_s` (default 600), `pass_env` (names copied
+from the engine's environment), `set_env` (literal, non-secret values), `credential_env` (names
+the agent process gets and its shell never sees), `credential_paths` (files or directories
+mounted read-only for the agent process, under the trial `HOME` when they sit under the engine's
+`HOME`, and hidden from its shell), `ro_paths` (extra read-only mounts), `settings` (merged into
+the trial's user `settings.json`) and `credential_error_patterns` (text that marks a run error as
+a credential failure; a match refuses the round with exit 2 instead of failing the trial).
+
+### 3.2 Budget ledger
+
+Every trial of a spending runner reserves `per_trial_cap_usd + overshoot_calls x` the worst-case
+price of one call (`max_input_tokens_per_call` at the higher of the input and cache-write rates
+plus `max_output_tokens_per_call` at the output rate, from `[budget.pricing]`) before it launches.
+The ledger is `ledgers/<round_id>.json`, a BudgetLedger changed only under an exclusive file lock.
+The committed spend is every settled entry's actual cost plus every unresolved reservation. A
+reservation that would take it past `hard_limit_usd`, or a model with no price, is recorded as
+`refused` and refuses the round (exit 2). When usage arrives the reservation becomes the actual
+cost; a charge above the reservation is recorded as `overshoot`, disables every later reservation
+and fails the round (exit 2, SuiteRun `invalid`), and a cost the runner could not read leaves the
+reservation counted and fails the round too. A call the engine makes itself (a judge) reserves
+its worst-case price through `Ledger.reserve_call`, which also refuses while any earlier usage is
+unresolved. Crossing `soft_limit_usd` logs a `budget.soft_limit` warning. Admission trials use
+their own ledger, `admit-<case_id>-<UTC stamp>-<8 hex>`.
 
 ## 4. Grader protocol
 
@@ -281,7 +354,15 @@ Comparison fields `negative_control` (`{suite, run_ids, verdict}`) and `ablation
 - `score`: a fresh clone of only the pinned commit in a new directory under `seal.scratch_root`,
   with every ref but a detached HEAD removed and a check that no other commit or ref resolves;
   `seal.exclude_paths` removed; the clone deleted after grading; the free-space floor checked
-  before each trial; admission before each launch.
+  before each trial; admission before each launch. The Claude Code runners also run the agent in
+  a bubblewrap sandbox (`evalratchet.sandbox`) whose root holds only the read-only system
+  directories, a private `/proc`, `/dev` and `/tmp`, the clone and a fresh `HOME` read-write, and
+  the executable, `ro_paths` and `credential_paths` read-only, with only the enumerated
+  environment. Every shell the agent starts runs through `CLAUDE_CODE_SHELL_PREFIX` in a second
+  bwrap layer with no network, a private PID namespace and `/proc`, the credential mounts and
+  runner output hidden, the agent's config directory read-only and the `credential_env` names
+  removed, and the trial's user settings deny the file tools the same paths and `/proc`. A host
+  where bwrap cannot build a namespace refuses the round.
 - `block`: `score` plus a bubblewrap sandbox that mounts only the clone and declared fixtures,
   passes only enumerated environment names, and refuses negative probes for filesystem, network,
   credential, process, transcript and sibling-clone channels before the agent starts. A missing
@@ -315,7 +396,7 @@ Exit codes, fixed:
 |---|---|
 | 0 | Success; for `compare`, verdict `keep` |
 | 1 | Internal error |
-| 2 | Refusal: invalid config or case, admission refused, budget refused, key mismatch, chain broken |
+| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), key mismatch, chain broken |
 | 3 | `compare` verdict `hold-for-confirmation` or `waiver-pending` |
 | 4 | `compare` verdict `revert` |
 | 5 | `run` completed with at least one failing or erroring trial |

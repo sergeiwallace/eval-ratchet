@@ -33,7 +33,12 @@ vocabulary = ["eval", "test", "judge", "experiment", "rubric", "score", "compare
               "candidate", "arena"]       # admission refuses these in trial-visible case material
 
 [budget]
-limit_source = ""                      # required once any runner can spend money
+limit_source = ""                      # required once any runner can spend money, with
+                                       # hard_limit_usd: "decision:<where the limit was decided>"
+# hard_limit_usd = 2.0
+# [budget.pricing."<model id>"]        # every model a spending runner names needs a price
+# input_usd_per_mtok = 3.0
+# output_usd_per_mtok = 15.0
 
 [compare]
 confirm_trials = 10
