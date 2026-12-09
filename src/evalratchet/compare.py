@@ -28,7 +28,13 @@ from typing import Any
 from evalratchet import anchors, waivers
 from evalratchet.bounds import failure_rate_lower_bound, failure_rate_upper_bound
 from evalratchet.config import Config
-from evalratchet.engine import execute_runs, key_differences, normalized_key, prepare_run
+from evalratchet.engine import (
+    control_run_id,
+    execute_runs,
+    key_differences,
+    normalized_key,
+    prepare_run,
+)
 from evalratchet.errors import EvalratchetError, KeyMismatch, Refusal
 from evalratchet.records import (
     NON_PROMOTABLE_VERDICTS,
@@ -115,13 +121,24 @@ def load_arm(store: Store, run_id: str, role: str) -> Arm:
     return Arm(run=run, by_case=ordered, keys=keys)
 
 
+def plugin_delta(base: Arm, cand: Arm) -> bool:
+    """The baseline is the candidate's own no-plugin arm: the plugin's with-without delta."""
+    return base.run.control_of == cand.run.run_id
+
+
 def differences(base: Arm, cand: Arm) -> tuple[list[str], list[str]]:
-    """Return (problems, key fields that differ). Any problem refuses the comparison."""
-    dim = cand.run.candidate_dimension
+    """Return (problems, key fields that differ). Any problem refuses the comparison.
+
+    For a plugin delta the plugin arm is the dimension, so every key field must be equal.
+    """
+    delta = plugin_delta(base, cand)
+    dim = None if delta else cand.run.candidate_dimension
     problems: list[str] = []
-    if cand.run.arm != "candidate" or dim is None:
+    if not delta and (cand.run.arm != "candidate" or dim is None):
         problems.append(f"run {cand.run.run_id} is not a candidate-arm run")
     for name in RUN_FIELDS:
+        if delta and name == "plugin_arm":
+            continue
         b, c = getattr(base.run, name), getattr(cand.run, name)
         if b != c:
             problems.append(f"{name}: baseline {b!r}, candidate {c!r}")
@@ -155,7 +172,7 @@ def differences(base: Arm, cand: Arm) -> tuple[list[str], list[str]]:
             f"{field} differs outside the candidate dimension: baseline {b}, candidate {c} "
             f"(case(s) {', '.join(cases)})"
         )
-    if dim is not None and dim not in differing and not problems:
+    if not delta and dim is not None and dim not in differing and not problems:
         problems.append(f"the runs do not differ in their candidate dimension {dim!r}")
     return problems, sorted(differing)
 
@@ -183,7 +200,7 @@ def require_comparable(base: Arm, cand: Arm) -> list[str]:
 def _eligible(run: SuiteRun, cand: SuiteRun) -> bool:
     """A kept run, or a complete baseline-arm round, of the candidate's own shape, finished
     before the candidate started."""
-    if run.run_id == cand.run_id or run.purpose != "round":
+    if run.run_id == cand.run_id or run.purpose != "round" or run.control_of is not None:
         return False
     if not (run.state == "kept" or (run.arm == "baseline" and run.state == "complete")):
         return False
@@ -225,6 +242,8 @@ def select_baseline(store: Store, cand: Arm, requested: str) -> Arm:
         return load_arm(store, eligible[0].run_id, "baseline")
     base = load_arm(store, requested, "baseline")
     require_comparable(base, cand)
+    if plugin_delta(base, cand):
+        return base
     if not _eligible(base.run, cand.run):
         raise Refusal(
             f"baseline {requested} is a {base.run.state} {base.run.arm}-arm "
@@ -381,7 +400,14 @@ def existing_confirmation(
     every suspected case; otherwise there is no confirmation yet.
     """
     runs = [r for r in stored_runs(store) if r.purpose == "confirmation" and r.comparison_id == cid]
-    b_run, c_run = _latest_complete(runs, "baseline"), _latest_complete(runs, "candidate")
+    mains = [r for r in runs if r.control_of is None]
+    if plugin_delta(base, cand):
+        siblings = {r.control_of: r for r in runs if r.control_of and r.state == "complete"}
+        paired = [m for m in mains if m.state == "complete" and m.run_id in siblings]
+        c_run = max(paired, key=_recency) if paired else None
+        b_run = siblings[c_run.run_id] if c_run else None
+    else:
+        b_run, c_run = _latest_complete(mains, "baseline"), _latest_complete(mains, "candidate")
     if b_run is None or c_run is None:
         return None
     pair = (
@@ -408,8 +434,31 @@ def launch_confirmation(
     """Run both arms afresh over the suspected cases, alternately, at `compare.confirm_trials`.
 
     Each arm is rebuilt from its recorded commit and artifact digest; a case whose key the
-    current config would not reproduce refuses the launch before any trial starts.
+    current config would not reproduce refuses the launch before any trial starts. A plugin
+    delta's two arms come from one launch per trial, so one run confirms both.
     """
+    store = Store(cfg.records_path)
+    if plugin_delta(base, cand):
+        first = cand.keys[cases[0]]
+        prep = prepare_run(
+            cfg,
+            cand.run.suite,
+            cand.run.arm,
+            cand.run.candidate_dimension,
+            cfg.compare.confirm_trials,
+            cases,
+            first["artifact_digest"],
+            first["harness_commit"],
+            purpose="confirmation",
+            comparison_id=cid,
+            full_case_set=True,
+            expect_keys={c: cand.keys[c] for c in cases},
+        )
+        (with_run,) = execute_runs([prep])
+        return (
+            load_arm(store, control_run_id(with_run.run_id), "without confirmation"),
+            load_arm(store, with_run.run_id, "with confirmation"),
+        )
     preps = []
     for arm, name, dimension in (
         (base, "baseline", None),
@@ -433,7 +482,6 @@ def launch_confirmation(
             )
         )
     b_run, c_run = execute_runs(preps)
-    store = Store(cfg.records_path)
     return (
         load_arm(store, b_run.run_id, "baseline confirmation"),
         load_arm(store, c_run.run_id, "candidate confirmation"),
@@ -453,12 +501,17 @@ def _carry_review(store: Store, cid: str) -> dict[str, Any]:
 
 
 def _write_verdict(store: Store, cmp: Comparison, cand: SuiteRun) -> None:
-    """Write the comparison, then the candidate's state; drop any refusal of the same pair."""
+    """Write the comparison, then the candidate's state; drop any refusal of the same pair.
+
+    A plugin delta measures the plugin and decides no round, so it leaves the state alone.
+    """
     cid = cmp.comparison_id or ""
     store.write_json(store.comparison_path(cid), cmp)
     refusal = store.refusal_path(cid)
     if refusal.is_file():
         refusal.unlink()
+    if cmp.candidate_dimension == "plugin_arm":
+        return
     state = RUN_STATE.get(cmp.verdict, "complete")
     decided_by = cid if state != "complete" else None
     if (cand.state, cand.comparison_id) != (state, decided_by):
@@ -522,7 +575,7 @@ def compare_runs(
         base = select_baseline(store, cand, baseline_run_id)
         chosen = base.run.run_id
         require_comparable(base, cand)
-        control = negative_control(cfg, store, cand, confirm)
+        control = None if plugin_delta(base, cand) else negative_control(cfg, store, cand, confirm)
         cmp, pending = _assess(cfg, store, base, cand, None, control)
     except EvalratchetError as exc:
         record_refusal(store, chosen, candidate_run_id, exc)
@@ -589,7 +642,9 @@ def _assess(
         comparison_id=cid,
         baseline_run_id=base.run.run_id,
         candidate_run_id=cand.run.run_id,
-        candidate_dimension=cand.run.candidate_dimension or "",
+        candidate_dimension="plugin_arm"
+        if plugin_delta(base, cand)
+        else cand.run.candidate_dimension or "",
         key_diff=key_diff,
         split=cand.run.split,
         verdict=verdict,
@@ -655,6 +710,8 @@ def ablation(cfg: Config, store: Store, cmp: Comparison, cand: Arm, confirm: boo
     """
     clauses = cfg.ablation.clauses
     if cmp.verdict not in ("keep", "keep-with-waiver") or len(clauses) < 2:
+        return cmp
+    if cmp.candidate_dimension == "plugin_arm":
         return cmp
     if cand.run.purpose != "round":
         return cmp

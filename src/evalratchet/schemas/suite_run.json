@@ -49,6 +49,18 @@
       "default": null,
       "title": "Comparison Id"
     },
+    "control_of": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Control Of"
+    },
     "cost_per_solved_case_usd": {
       "anyOf": [
         {

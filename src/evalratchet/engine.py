@@ -11,7 +11,7 @@ import subprocess
 import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -65,6 +65,7 @@ class TrialOutcome:
     detail: str = ""
     admission: AdmissionReading | None = None
     stop: Refusal | None = None
+    control: TrialOutcome | None = None  # the same launch's no-plugin arm, graded
 
 
 def build_runner(cfg: Config, name: str) -> Runner:
@@ -219,9 +220,10 @@ def execute_trial(
     result: TrialResult | None = None
     commit: str | None = None
     grades: list[GraderResult] = []
+    control_grades: list[GraderResult] = []
     detail = ""
     try:
-        result, commit, grades = _run_sealed(
+        result, commit, grades, control_grades = _run_sealed(
             cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings
         )
     except Refusal as exc:
@@ -241,9 +243,19 @@ def execute_trial(
         return TrialOutcome(
             "error", [], result, commit, str(refused)[:300], reading, stop or refused
         )
+    control = None
+    if result.control is not None:
+        control = TrialOutcome(
+            decide(result.control, control_grades),
+            control_grades,
+            result.control,
+            commit,
+            admission=reading,
+        )
     return TrialOutcome(
-        decide(result, grades), grades, result, commit, admission=reading, stop=stop
-    )
+        decide(result, grades), grades, result, commit, admission=reading, stop=stop,
+        control=control,
+    )  # fmt: skip
 
 
 def _run_sealed(
@@ -256,7 +268,7 @@ def _run_sealed(
     overlay: Path | None,
     model: str | None,
     readings: list[AdmissionReading | None],
-) -> tuple[TrialResult, str, list[GraderResult]]:
+) -> tuple[TrialResult, str, list[GraderResult], list[GraderResult]]:
     log = get_logger()
     reading = read_admission(cfg)
     readings.append(reading)
@@ -290,7 +302,13 @@ def _run_sealed(
             result = runner.run_trial(case.record, ws, spec)
             gradable = result.exit_state == "completed" and not result.refusal
             grades = _grade(case, result, ws) if gradable else []
-    return result, commit, grades
+            control = result.control
+            control_grades = (
+                _grade(case, control, ws)
+                if gradable and control is not None and control.exit_state == "completed"
+                else []
+            )
+    return result, commit, grades, control_grades
 
 
 def comparability_key(
@@ -366,6 +384,15 @@ class PreparedRun:
     ledger: Ledger | None = None
     members: list[str] = field(default_factory=list)
     written: list[RoundRecord] = field(default_factory=list)
+    control: SuiteRun | None = None  # the no-plugin arm's sibling run, made on first use
+    control_members: list[str] = field(default_factory=list)
+    control_written: list[RoundRecord] = field(default_factory=list)
+
+    def runs(self) -> list[tuple[SuiteRun, list[str], list[RoundRecord]]]:
+        found = [(self.run, self.members, self.written)]
+        if self.control is not None:
+            found.append((self.control, self.control_members, self.control_written))
+        return found
 
 
 def key_differences(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
@@ -521,9 +548,44 @@ def _step(prep: PreparedRun, case: LoadedCase, t: int, index: int) -> None:
         )
         prep.members.append(record.record_id)
         prep.written.append(record)
+        if out.control is not None:
+            _record_control(prep, case, spec, out.control, identity)
     get_logger().info("trial.finished", outcome=out.outcome, detail=out.detail or None)
     if out.stop is not None:
         raise out.stop
+
+
+def control_run_id(run_id: str) -> str:
+    return f"{run_id}-without"
+
+
+def _record_control(
+    prep: PreparedRun,
+    case: LoadedCase,
+    spec: TrialSpec,
+    out: TrialOutcome,
+    identity: RunnerIdentity,
+) -> None:
+    """Record the no-plugin arm of a trial in the run's sibling, `<run_id>-without`."""
+    if prep.control is None:
+        prep.control = prep.run.model_copy(
+            update={
+                "run_id": control_run_id(prep.run.run_id),
+                "arm": "baseline",
+                "plugin_arm": "without",
+                "candidate_dimension": None,
+                "control_of": prep.run.run_id,
+                "negative_control_run_id": None,
+            }
+        )
+        prep.store.write_suite_run(prep.control)
+    control = prep.control
+    without = replace(identity, plugin_arm="without")
+    fields = _record_fields(control, case, spec, out, prep.keys[case.case_id], without)
+    fields["trace_ref"] = f"runs/{prep.run.run_id}/artifacts/{spec.case_id}/{spec.trial}/without"
+    record = prep.store.append_record(control.run_id, fields)
+    prep.control_members.append(record.record_id)
+    prep.control_written.append(record)
 
 
 def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
@@ -570,27 +632,34 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
                     _step(p, cases[case_id], t, index)
             unbind_contextvars("case_id", "trial")
             for p in preps:
-                p.run = p.run.model_copy(
-                    update={
-                        "member_record_ids": p.members,
-                        "state": "complete",
-                        "ended_at": datetime.now(UTC),
-                        **solved_rates(p.written),
-                    }
-                )
-                p.store.write_suite_run(p.run)
-                log.info("run.finished", run_id=p.run.run_id, records=len(p.members))
+                done = [
+                    run.model_copy(
+                        update={
+                            "member_record_ids": members,
+                            "state": "complete",
+                            "ended_at": datetime.now(UTC),
+                            **solved_rates(written),
+                        }
+                    )
+                    for run, members, written in p.runs()
+                ]
+                for run in done:
+                    p.store.write_suite_run(run)
+                    log.info("run.finished", run_id=run.run_id, records=len(run.member_record_ids))
+                p.run = done[0]
+                p.control = done[1] if len(done) > 1 else None
     except BaseException:
         for p in preps:
-            invalid = p.run.model_copy(
-                update={
-                    "member_record_ids": p.members,
-                    "state": "invalid",
-                    "ended_at": datetime.now(UTC),
-                }
-            )
-            p.store.write_suite_run(invalid)
-            log.error("run.invalid", run_id=p.run.run_id, records=len(p.members))
+            for run, members, _ in p.runs():
+                invalid = run.model_copy(
+                    update={
+                        "member_record_ids": members,
+                        "state": "invalid",
+                        "ended_at": datetime.now(UTC),
+                    }
+                )
+                p.store.write_suite_run(invalid)
+                log.error("run.invalid", run_id=run.run_id, records=len(members))
         raise
     finally:
         unbind_contextvars("run_id", "case_id", "trial")

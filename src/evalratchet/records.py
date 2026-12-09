@@ -186,6 +186,7 @@ class SuiteRun(Record):
     comparison_id: str | None = None
     negative_control_run_id: str | None = None  # the control suite's run for this candidate
     ablation_clause: str | None = None  # for an ablation run: the clause it leaves out
+    control_of: str | None = None  # for a no-plugin arm (`<run_id>-without`): its with-arm run
 
 
 # RoundRecord ----------------------------------------------------------------------------------
