@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -112,3 +114,23 @@ def test_given_no_inspect_extra_when_an_inspect_case_runs_then_exit_2_names_the_
     code, data = run(project(tmp_path), trials=1)
     assert code == 2
     assert "uv tool install 'evalratchet[inspect]'" in data["error"]
+
+
+@needs_inspect
+def test_given_an_inspect_launcher_in_a_home_level_bin_when_run_then_its_interpreter_loads_and_the_parent_stays_unmounted(
+    tmp_path: Path,
+) -> None:
+    if any(Path(sys.base_prefix).is_relative_to(d) for d in ("/usr", "/bin", "/lib")):
+        pytest.skip("the test runner's Python is a system interpreter")
+    script = shutil.which("inspect", path=str(Path(sys.executable).parent))
+    assert script is not None, "the inspect extra installs an inspect console script"
+    local = tmp_path / "h" / ".local"
+    (local / "bin").mkdir(parents=True)
+    (local / "bin" / "inspect").symlink_to(script)
+    records = local / "state" / "rec"
+    extra = RUNNER + f"executable = {json.dumps([str(local / 'bin' / 'inspect')])}\n"
+    cfg = write_config(tmp_path / "p", records, extra=extra)
+    write_case(tmp_path / "p", "a", CASE.format(args="{}"), files={"task.py": TASK})
+    code, data = run(cfg, trials=1)
+    assert code == 0, data
+    assert data["totals"] == {"pass": 1, "fail": 0, "error": 0}

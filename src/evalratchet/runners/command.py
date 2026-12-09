@@ -2,8 +2,9 @@
 
 The process runs inside the trial sandbox (`evalratchet.sandbox`): the clone and the trial `HOME`
 read-write, the system directories, the directories holding its executable and `requires`
-executables and any `ro_paths` read-only, any `rw_paths` read-write, and nothing else of the
-host's files. The reach check refuses a trial whose `rw_paths` cover a protected path.
+executables (with the interpreter installation each belongs to) and any `ro_paths` read-only,
+any `rw_paths` read-write, and nothing else of the host's files. The reach
+check refuses a trial whose `rw_paths` cover a protected path.
 """
 
 from __future__ import annotations
@@ -93,10 +94,11 @@ def jail(settings: CommandSettings, workspace: TrialWorkspace, cwd: Path, names:
          path: str | None) -> sandbox.Jail:  # fmt: skip
     """The trial sandbox: clone, HOME and rw_paths writable; executables and ro_paths read-only."""
     ro: list[sandbox.Mount] = []
+    forbid = sandbox.forbidden(workspace.protected)
     for name in names:
         found = shutil.which(name, path=path)
         if found is not None:
-            ro += sandbox.visible_at(Path(found))
+            ro += sandbox.visible_at(Path(found), install=True, forbid=forbid)
     for raw in settings.ro_paths:
         extra = home_path(raw)
         ro += sandbox.visible_at(extra, directory=extra.is_dir())

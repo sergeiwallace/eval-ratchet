@@ -235,8 +235,9 @@ that only lacks the tool.
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
 fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`. The process
 runs in the trial sandbox (section 11.2), so it sees only the clone, its `HOME`, the system
-directories, the directories holding `argv[0]` and the `requires` executables,
-`[runners.command] ro_paths` read-only and `rw_paths` read-write.
+directories, the directories holding `argv[0]` and the `requires` executables (and the
+interpreter installations they belong to, section 11.2), `[runners.command] ro_paths` read-only
+and `rw_paths` read-write.
 
 A case for the `claude-plugin` runner carries a `[plugin]` table (section 3.1):
 
@@ -895,7 +896,18 @@ cannot run, and a launch given no protected paths. The `command` runner runs its
 the same trial sandbox (the clone and `HOME` read-write; the system directories, the directories
 of its executable and its `requires` executables, and `[runners.command] ro_paths` read-only;
 `rw_paths` read-write, which the check refuses when one covers a protected path), so
-a host where bwrap cannot build a namespace refuses every round. Before a command trial with
+a host where bwrap cannot build a namespace refuses every round. When an executable resolves to
+a file named like a Python interpreter (`python`, `python3*`, `pypy*`) and it, or any hop of its
+symlink chain, sits in a `bin` directory whose parent is an interpreter prefix, that whole
+prefix is mounted read-only. A prefix is a directory where `lib/python3.N/os.py` is a regular
+file, or whose regular `pyvenv.cfg` (valid UTF-8) names exactly one absolute `home`; landmarks
+that are symlinks or directories do not count. A prefix that is the user's home directory or an
+ancestor of it, or that holds the record store, a sealed case or any other protected path, is
+never mounted whole. A venv also brings the base prefix its `home` names when that passes the
+same test and really is the venv interpreter's base: a `bin/python*` of the venv resolves into
+`home`, or (for `--copies`) `home` holds a regular interpreter of the same `python3.N` name. Every
+other executable and `bin` directory (`~/.local/bin`, for one) is mounted alone, never its
+parent. The `inspect` runner mounts its executables by the same rule. Before a command trial with
 `rw_paths` starts, every multiply-linked file under them is matched by device and inode against
 the files under the protected write paths, and a hard link to a protected file refuses the round
 (at most 100000 files are walked per root; past that the trial is refused as uncheckable). The
