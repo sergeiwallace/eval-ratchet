@@ -69,6 +69,42 @@ def test_given_an_untracked_file_with_a_private_pattern_when_hygiene_runs_then_i
     assert run_hygiene(repo).returncode == 0
 
 
+@pytest.mark.wheel
+def test_given_the_built_wheel_installed_outside_the_checkout_when_version_is_asked_then_it_prints_and_exits_0(
+    tmp_path: Path,
+) -> None:
+    from evalratchet import __version__
+
+    dist = tmp_path / "dist"
+    subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(dist), str(REPO_ROOT)],
+        check=True,
+        capture_output=True,
+    )
+    wheel = next(dist.glob("evalratchet-*.whl"))
+    venv = tmp_path / "venv"
+    subprocess.run(["uv", "venv", "-q", str(venv)], check=True, capture_output=True, cwd=tmp_path)
+    subprocess.run(
+        ["uv", "pip", "install", "-q", "--python", str(venv / "bin" / "python"), str(wheel)],
+        check=True,
+        capture_output=True,
+        cwd=tmp_path,
+    )
+    out = subprocess.run(
+        [str(venv / "bin" / "evalratchet"), "--version"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == f"evalratchet {__version__}"
+    import zipfile
+
+    names = zipfile.ZipFile(wheel).namelist()
+    assert "evalratchet/templates/evalratchet.toml" in names
+    assert any(n.endswith("schemas/round_record.json") for n in names)
+
+
 def test_given_this_repository_when_hygiene_runs_then_it_is_clean() -> None:
     out = run_hygiene(REPO_ROOT)
     assert out.returncode == 0, out.stdout
