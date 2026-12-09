@@ -88,3 +88,20 @@ def test_given_no_such_comparison_when_rerun_then_it_is_refused(tmp_path: Path) 
     code, data = rerun(p, "nope__nothing")
     assert code == 2
     assert "no comparison 'nope__nothing'" in data["error"]
+
+
+@needs_bwrap
+def test_given_a_rewritten_stored_record_when_rerun_then_it_is_refused_before_anything_runs(
+    tmp_path: Path,
+) -> None:
+    p = Project(tmp_path)
+    base, _, cid = kept(p, "exit 0\n# candidate\n")
+    path = p.store.records_path(base)
+    path.write_text(path.read_text().replace('"harness_commit":"', '"harness_commit":"0'))
+    before = set(p.store.run_ids())
+
+    code, data = rerun(p, cid)
+
+    assert code == 2
+    assert base in data["error"]
+    assert set(p.store.run_ids()) == before

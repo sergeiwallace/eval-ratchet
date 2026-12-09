@@ -635,14 +635,18 @@ def compare_runs(
     return ablated
 
 
+NO_WAIVERS = waivers.WaiverCheck(filed=False, covered=frozenset(), refs=(), problems=())
+
+
 def rerun_comparison(cfg: Config, cid: str) -> dict[str, Any]:
     """Re-execute a stored comparison's two arms from their pinned commits and decide again.
 
     The stored records are not trusted (contract section 11.5): both arms run afresh over every
     case at their recorded trial count, each from its recorded harness commit and artifact
     digest, and a case whose comparability key the current config would not reproduce, its case
-    set included, refuses the re-run before any trial starts. The verdict comes from the fresh
-    runs alone; the stored comparison is left as it is.
+    set included, refuses the re-run before any trial starts. Both stored runs' chains and
+    signatures are verified (`load_arm`) before any of their fields is read. The verdict comes
+    from the fresh runs alone, with no waiver applied; the stored comparison is left as it is.
     """
     store = Store(cfg.records_path)
     stored = load_comparison(store, cid)
@@ -678,8 +682,8 @@ def rerun_comparison(cfg: Config, cid: str) -> dict[str, Any]:
     fresh_base = load_arm(store, b_run.run_id, "baseline re-run")
     fresh_cand = load_arm(store, c_run.run_id, "candidate re-run")
     lists = classify(fresh_base, fresh_cand)
-    waived = waivers.check(cfg, store, cid, base.run.run_id, cand.run.run_id)
-    verdict, promotable, _ = decide(lists, cand.run.split, waived, set())
+    # A waiver names the stored runs, never these fresh ones, so none applies here.
+    verdict, promotable, _ = decide(lists, cand.run.split, NO_WAIVERS, set())
     return {
         "comparison_id": cid,
         "stored_verdict": stored.verdict,
