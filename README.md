@@ -106,10 +106,30 @@ When an agent writes a harness fix, the engine keeps it honest without trusting 
 - `evalratchet trace` reads a trial's transcript as allowlisted fields and hashes, dropping any
   span a secret scanner flags (extra `traces`).
 
+## Model judges stay advisory until measured
+
+Deterministic graders decide what they can check. A case may add an `llm` grader, a model judge
+that reads only the criterion and the responses. Compared with a reference answer, it judges both
+presentation orders and records an indeterminate result when they disagree. Its calls are
+reserved on the budget ledger like any trial.
+
+- `evalratchet judge NAME` prints the judge's id, a digest of its prompt, model and grading
+  parameters, and every reason it may not block yet.
+- `evalratchet calibrate JUDGE` scores it against a label set of human verdicts: TPR, TNR, Gwet's
+  AC1 with the confusion counts, the false-revert rate from `evalratchet review-revert`, and the
+  floors that evidence would support. See the
+  [example report](docs/examples/calibration-report.md). Only a calibration scored from the
+  judge results recorded in verified runs is signed and stored.
+- A judge blocks only once `[judges] policy_ref` names a policy that a human listed in
+  `[judges] policy_authorities` approved (`evalratchet approve-judge-policy`), and its stored
+  calibration on the current label set meets that policy's floors. A judge of the author's model
+  family, or of a family the family table does not know, never blocks.
+
 ## Agents and telemetry
 
 `evalratchet mcp` serves the commands as MCP tools over stdio (`list_suites`, `validate`,
-`run_suite`, `report`, `compare`, `rounds`, `verify`); each returns the JSON the CLI's `--json` prints. For
+`run_suite`, `report`, `compare`, `rounds`, `verify`, `judge`, `calibrate` and the rest); each
+returns the JSON the CLI's `--json` prints. For
 Claude Code, install the plugin in [plugins/claude-code](plugins/claude-code), which registers
 that server and adds a skill for validating, running, reading and verifying suites. Set
 `[telemetry] otlp_endpoint` to send run, trial and grade spans to an OpenTelemetry collector;

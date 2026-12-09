@@ -281,6 +281,61 @@ def trace(
     _execute(as_json, lambda: commands.trace(_load(config), run_id, case, trial, allow))
 
 
+@app.command()
+def judge(
+    name: Annotated[str, typer.Argument(help="A judge under [judges.models].")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Print a judge's id (a digest of its prompt text, model id and grading parameters) and
+    whether it may block, with every reason it may not."""
+    _execute(as_json, lambda: commands.judge(_load(config), name))
+
+
+@app.command()
+def calibrate(
+    judge: Annotated[str, typer.Argument(help="A judge under [judges.models], or a judge id.")],
+    labels: Annotated[
+        Path | None, typer.Option("--labels", help="The label set (default: [judges] label_set).")
+    ] = None,
+    verdicts: Annotated[
+        Path | None,
+        typer.Option("--verdicts", help="Verdicts as JSONL: report only, never stored."),
+    ] = None,
+    run: Annotated[
+        list[str] | None,
+        typer.Option("--run", help="A verified run whose recorded verdicts to store."),
+    ] = None,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Score a judge on a label set: TPR, TNR, Gwet's AC1, the confusion counts, the
+    false-revert rate and the proposed floors. Records the JudgeCalibration."""
+    _execute(as_json, lambda: commands.calibrate(_load(config), judge, labels, verdicts, run))
+
+
+@app.command("review-revert")
+def review_revert(
+    comparison_id: Annotated[str, typer.Argument(help="The reverted round's comparison id.")],
+    outcome: Annotated[str, typer.Option("--outcome", help="upheld or overturned.")],
+    by: Annotated[str, typer.Option("--by", help="A human listed in [waivers] authorities.")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record a human's review of a revert; overturned reverts make the false-revert rate."""
+    _execute(as_json, lambda: commands.review_revert(_load(config), comparison_id, outcome, by))
+
+
+@app.command("approve-judge-policy")
+def approve_judge_policy(
+    by: Annotated[str, typer.Option("--by", help="A human listed in [judges] policy_authorities.")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record a human's approval of the configured judge policy and its exact floors."""
+    _execute(as_json, lambda: commands.approve_judge_policy(_load(config), by))
+
+
 fix_app = typer.Typer(
     no_args_is_help=True, help="Loop-4 fix controls: brief, diff check, verdicts."
 )

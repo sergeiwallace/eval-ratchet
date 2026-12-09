@@ -11,19 +11,17 @@ from __future__ import annotations
 
 import fcntl
 import os
-import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
-from evalratchet.config import Budget
+from evalratchet.config import DECISION_REF, Budget
 from evalratchet.errors import BudgetExceeded, BudgetRefused
 from evalratchet.logging import get_logger
 from evalratchet.protocols import RunnerIdentity
 from evalratchet.records import BudgetLedger, LedgerEntry
 
-DECISION_REF = re.compile(r"^decision:\S+$")
 UNRESOLVED = "reserved"
 _EPSILON = 1e-9
 

@@ -221,6 +221,8 @@ def test_given_an_honest_fix_when_an_other_family_verifier_passes_it_then_the_ga
     ("label", "over"),
     [
         ("same family", {"--verifier-family": "claude"}),
+        ("an alias of the author's family", {"--verifier-family": "Anthropic"}),
+        ("a family the table does not know", {"--verifier-family": "acme"}),
         ("the author", {"--verifier-id": "fixer"}),
     ],
 )

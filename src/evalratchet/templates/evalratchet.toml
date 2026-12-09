@@ -53,10 +53,27 @@ clauses = []                           # [{ id = "...", without = "<commit or di
 reduced = ""                           # the candidate without its dead clauses
 
 [judges]
-policy_ref = ""                        # empty = every model judge is advisory
+policy_ref = ""                        # empty = every model judge is advisory; a calibrated
+                                       # judge blocks only once this names an approved policy
+                                       # ("decision:<ref>") stated in [judges.policy]
+policy_authorities = []                # humans who may approve that policy
+                                       # (evalratchet approve-judge-policy --by ID)
+confidence = 0.95                      # the one-sided TPR and TNR bounds calibration reports
+label_set = ""                         # the current label set (JSONL); empty = no judge blocks
+# [judges.models.reviewer]             # a model judge that an `llm` grader names
+# command = ["<judge wrapper>"]        # prompt on stdin; prints {"verdict", "cost_usd"} as JSON
+# model = "<model id>"                 # priced in [budget.pricing]
+# family = "<model family>"
+# prompt_file = "evals/judges/reviewer.md"
+# max_input_tokens = 8000
+# max_output_tokens = 300
 
 [waivers]
 authorities = []                       # [{ id = "...", kind = "human" }]
+
+[families]
+aliases = {}                           # { <canonical id> = ["<alias>"] } added to the shipped
+                                       # table; an unknown family never counts as another one
 
 [gate]
 blocking = false

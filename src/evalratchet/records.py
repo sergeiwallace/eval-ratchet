@@ -252,6 +252,10 @@ class GraderResult(Strict):
     judge_family: str | None = None
     pair_id: str | None = None
     presentation_order: int | None = None
+    # A model judge of the case author's family: its verdict is recorded and never blocks.
+    same_family: bool | None = None
+    # The digest a calibration label names this judged item by (criterion and responses).
+    item_sha256: Sha256 | None = None
 
 
 class RoundRecord(Record):
@@ -531,6 +535,23 @@ class JudgeCalibration(Record):
     anchor_pass: bool
     blocking_policy_ref: str | None
     measured_at: datetime
+    # The verified runs whose engine-recorded judge results it was scored from; empty for a
+    # report scored from a verdicts file, which is never stored.
+    run_ids: list[str]
+    writer_id: str | None = None  # set, with the signature, by the store that writes it
+    signature: str | None = None
+
+
+class JudgePolicyApproval(Record):
+    """A listed human's approval of one blocking policy: its `policy_ref`, the confidence and
+    the exact floors, bound by `policy_sha256`."""
+
+    policy_ref: str = Field(min_length=1)
+    policy_sha256: Sha256
+    confidence: float
+    floors: dict[str, Any]
+    approved_by: str = Field(min_length=1)
+    approved_at: datetime
 
 
 class VerifierVerdict(Record):
@@ -578,6 +599,7 @@ RECORDS: dict[str, type[Record]] = {
     "waiver_record": WaiverRecord,
     "budget_ledger": BudgetLedger,
     "judge_calibration": JudgeCalibration,
+    "judge_policy_approval": JudgePolicyApproval,
     "verifier_verdict": VerifierVerdict,
     "reach_result": ReachResult,
 }

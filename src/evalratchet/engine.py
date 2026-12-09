@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import uuid
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -17,7 +18,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from evalratchet import anchors, plugins, telemetry
+from evalratchet import anchors, judges, plugins, telemetry
 from evalratchet.budget import UNRESOLVED, Ledger, require_limits, trial_reservation_usd
 from evalratchet.cases import CANDIDATE_COMMIT, SELF_REPO, LoadedCase, case_set_sha256, load_suite
 from evalratchet.config import Config
@@ -38,6 +39,7 @@ from evalratchet.records import (
     KEY_FIELDS,
     AdmissionReading,
     GraderResult,
+    GraderSpec,
     RoundRecord,
     SuiteRun,
     canonical_json,
@@ -127,9 +129,17 @@ def read_admission(cfg: Config) -> AdmissionReading | None:
     return AdmissionReading(exit_code=out.returncode, output=text)
 
 
-def _grade(case: LoadedCase, result: TrialResult, ws: TrialWorkspace) -> list[GraderResult]:
-    results = []
-    for g in case.record.graders:
+def _grade(
+    case: LoadedCase, result: TrialResult, ws: TrialWorkspace, ctx: judges.JudgeContext | None
+) -> list[GraderResult]:
+    """Every grader's result. A model judge's blocking flag is its own, set by its guard; a
+    plugin grader's is the case's flag and only a deterministic grader keeps it."""
+    results: list[GraderResult] = []
+    for index, g in enumerate(case.record.graders):
+        if g.type == judges.JUDGE_TYPE:
+            with telemetry.grade_span(g.type):
+                results += _judge(ctx, case, g, result, ws, index)
+            continue
         grader = plugins.grader(g.type)
         with telemetry.grade_span(g.type):
             try:
@@ -148,6 +158,28 @@ def _grade(case: LoadedCase, result: TrialResult, ws: TrialWorkspace) -> list[Gr
             )
         )
     return results
+
+
+def _judge(
+    ctx: judges.JudgeContext | None,
+    case: LoadedCase,
+    g: GraderSpec,
+    result: TrialResult,
+    ws: TrialWorkspace,
+    index: int,
+) -> list[GraderResult]:
+    """A model judge's results. A budget refusal or failed settlement stops the round; any
+    other failure is one indeterminate, advisory result, never a pass and never a retry."""
+    if ctx is None:
+        detail = "not graded: the round is stopping; advisory: indeterminate"
+        return [GraderResult(type=g.type, passed=None, blocking=False, detail=detail)]
+    try:
+        return judges.grade(ctx, case.record, g, result, ws, index)
+    except Refusal:
+        raise
+    except Exception as exc:
+        detail = f"judge error: {type(exc).__name__}; advisory: indeterminate"
+        return [GraderResult(type=g.type, passed=None, blocking=False, detail=detail)]
 
 
 def decide(result: TrialResult | None, grades: list[GraderResult]) -> str:
@@ -215,7 +247,20 @@ def execute_trial(
             raise BudgetRefused(f"runner for {spec.case_id} can spend money and has no ledger")
         entry_id = reserve(ledger, runner, identity, spec)
     readings: list[AdmissionReading | None] = []
-    stop: Refusal | None = None
+    stops: list[Refusal] = []
+    settled: list[bool] = []
+
+    def settle(trial_result: TrialResult | None) -> None:
+        """Settle the trial's reservation once, before any judge call reserves its own."""
+        if not identity.spends or ledger is None or settled:
+            return
+        settled.append(True)
+        try:
+            ledger.settle(entry_id, trial_result.cost_usd if trial_result is not None else 0.0)
+        except BudgetExceeded as exc:
+            stops.append(exc)
+
+    ctx = judges.JudgeContext(cfg, ledger, f"{spec.case_id}--{spec.trial}")
     result: TrialResult | None = None
     commit: str | None = None
     grades: list[GraderResult] = []
@@ -223,18 +268,16 @@ def execute_trial(
     detail = ""
     try:
         result, commit, grades, control_grades = _run_sealed(
-            cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings, seals
-        )
+            cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings,
+            ctx, settle, stops, seals,
+        )  # fmt: skip
     except Refusal as exc:
         detail = str(exc)[:300]
-        if isinstance(exc, EnvironmentRefused):
-            stop = exc
+        if isinstance(exc, EnvironmentRefused | BudgetRefused | BudgetExceeded):
+            stops.append(exc)
     reading = readings[0] if readings else None
-    if identity.spends and ledger is not None:
-        try:
-            ledger.settle(entry_id, result.cost_usd if result is not None else 0.0)
-        except BudgetExceeded as exc:
-            stop = exc
+    settle(result)
+    stop: Refusal | None = stops[0] if stops else None
     if result is None:
         return TrialOutcome("error", [], None, None, detail=detail, admission=reading, stop=stop)
     if result.refusal:
@@ -267,6 +310,9 @@ def _run_sealed(
     overlay: Path | None,
     model: str | None,
     readings: list[AdmissionReading | None],
+    ctx: judges.JudgeContext,
+    settle: Callable[[TrialResult | None], None],
+    stops: list[Refusal],
     seals: SealStore,
 ) -> tuple[TrialResult, str, list[GraderResult], list[GraderResult]]:
     log = get_logger()
@@ -299,11 +345,13 @@ def _run_sealed(
         )
         with telemetry.trial_span(case.case_id, spec.trial, model):
             result = runner.run_trial(case.record, ws, spec)
+            settle(result)
             gradable = result.exit_state == "completed" and not result.refusal
-            grades = _grade(case, result, ws) if gradable else []
+            judging = None if stops else ctx  # a stopping round makes no further calls
+            grades = _grade(case, result, ws, judging) if gradable else []
             control = result.control
             control_grades = (
-                _grade(case, control, ws)
+                _grade(case, control, ws, judging)
                 if gradable and control is not None and control.exit_state == "completed"
                 else []
             )
@@ -329,6 +377,7 @@ def comparability_key(
     artifact_digest: str | None,
     seal_tier: str,
     anchor_set_version: str | None = None,
+    judge_id: str | None = None,
 ) -> dict[str, Any]:
     return {
         "agent_model": identity.agent_model,
@@ -341,11 +390,17 @@ def comparability_key(
             "runner": f"{runner_name}@{identity.runner_version}",
             **identity.resource_limits,
         },
-        "judge_id": None,
+        "judge_id": judge_id,
         "case_set_sha256": case_set,
         "anchor_set_version": anchor_set_version,
         "seal_tier": seal_tier,
     }
+
+
+def case_judge_id(cfg: Config, case: LoadedCase) -> str | None:
+    """The comparability key's judge_id: the ids of the case's judges, or None without one."""
+    ids = sorted({judges.configured_id(cfg, n) for n in judges.case_judges(case.record)})
+    return ",".join(ids) or None
 
 
 def normalized_key(keys: dict[str, dict[str, Any]], dimension: str | None) -> str:
@@ -448,7 +503,7 @@ def prepare_run(
     if full_case_set and case_ids is not None:
         cases = load_suite(cfg, suite, case_ids)
     for case in every_case:
-        require_admitted(case)
+        require_admitted(cfg, case)
     runners: dict[str, Runner] = {}
     identities: dict[str, RunnerIdentity] = {}
     for case in cases:
@@ -460,6 +515,8 @@ def prepare_run(
         require_limits(cfg.budget)
         for identity in spending:
             trial_reservation_usd(cfg.budget, identity)
+    batch = any(i.batch_trials for i in spending)
+    judged = judges.check_round(cfg, [c.record for c in cases], batch)
     if suite_cfg.blocking and any(i.spends and i.per_trial_cap_usd is None for i in spending):
         raise Refusal(
             f"suite {suite!r} is blocking and includes a runner with no per-trial cost cap; "
@@ -488,6 +545,7 @@ def prepare_run(
             artifact_digest,
             cfg.seal.tier,
             anchors.version([checks[g.type] for g in c.record.graders]),
+            case_judge_id(cfg, c),
         )  # fmt: skip
         for c in cases
     }
@@ -531,7 +589,7 @@ def prepare_run(
         harness_commit=harness_commit,
         order=order,
         rng=rng,
-        spends=bool(spending),
+        spends=bool(spending) or judged,
     )
 
 

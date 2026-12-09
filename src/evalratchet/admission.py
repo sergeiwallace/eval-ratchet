@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from evalratchet import plugins
+from evalratchet import families, judges, plugins
 from evalratchet.budget import Ledger
 from evalratchet.cases import (
     CANDIDATE_COMMIT,
@@ -48,7 +48,7 @@ ADVERSARIAL_DIR = "adversarial"
 
 
 def review_problems(
-    author_kind: str, author_family: str | None, review: TaskValidityReview | None
+    cfg: Config, author_kind: str, author_family: str | None, review: TaskValidityReview | None
 ) -> list[str]:
     if review is None:
         return ["task-validity review is absent"]
@@ -58,14 +58,17 @@ def review_problems(
     if review.reviewer_kind == "agent":
         if not review.reviewer_family:
             problems.append("an agent reviewer must name its model family")
-        elif author_kind == "agent" and review.reviewer_family == author_family:
+        elif author_kind == "agent" and families.same(
+            review.reviewer_family, author_family, cfg.families.table
+        ):
             problems.append(
-                f"reviewer family {review.reviewer_family!r} is the case author's family"
+                f"reviewer family {review.reviewer_family!r} is the case author's family "
+                f"({author_family!r}), or one is not in the family table"
             )
     return problems
 
 
-def validation_problems(case: EvalCase) -> list[str]:
+def validation_problems(cfg: Config, case: EvalCase) -> list[str]:
     v = case.validation
     if v is None:
         return ["not admitted (no [validation] table; run `evalratchet admit`)"]
@@ -78,12 +81,12 @@ def validation_problems(case: EvalCase) -> list[str]:
         observed = (adv.observed_failure or "").split(",")
         if adv.expected_failure not in observed:
             problems.append(f"adversarial {adv.id!r} did not fail for {adv.expected_failure!r}")
-    problems += review_problems(case.author.kind, case.author.family, v.task_validity_review)
+    problems += review_problems(cfg, case.author.kind, case.author.family, v.task_validity_review)
     return problems
 
 
-def require_admitted(case: LoadedCase) -> None:
-    problems = validation_problems(case.record)
+def require_admitted(cfg: Config, case: LoadedCase) -> None:
+    problems = validation_problems(cfg, case.record)
     if problems:
         raise AdmissionRefused(f"case {case.case_id}: " + "; ".join(problems))
 
@@ -110,6 +113,17 @@ def case_problems(cfg: Config, case: LoadedCase) -> list[str]:
                 problems.append(describe(f"grader {g.type!r} spec", exc))
             except (ValueError, re.error) as exc:
                 problems.append(f"grader {g.type!r} spec: {exc}")
+        named = g.spec.get("judge")
+        unknown = isinstance(named, str) and named not in cfg.judges.models
+        if g.type == judges.JUDGE_TYPE and unknown:
+            problems.append(f"grader 'llm' names {named!r}, which is not under [judges.models]")
+        ref = g.spec.get("reference")
+        contained = not isinstance(ref, str) or not ref
+        contained = contained or judges.reference_path(case.case_dir, ref) is not None
+        if g.type == judges.JUDGE_TYPE and not contained:
+            problems.append(
+                f"grader 'llm' reference {ref!r} is not a regular file inside the case directory"
+            )
         if g.blocking and getattr(grader, "deterministic", False):
             blocking_deterministic = True
     if not blocking_deterministic:
@@ -149,7 +163,7 @@ def validate(cfg: Config) -> dict[str, Any]:
         counts[suite.name] = len(cases)
         for case in cases:
             problems += case_problems(cfg, case)
-            problems += [f"case {case.case_id}: {p}" for p in validation_problems(case.record)]
+            problems += [f"case {case.case_id}: {p}" for p in validation_problems(cfg, case.record)]
     problems += anchor_problems(cfg)
     return {"config": str(cfg.path), "suites": counts, "problems": problems, "ok": not problems}
 
@@ -311,7 +325,8 @@ def _admit(
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     round_id = f"admit-{case.case_id}-{stamp}-{secrets.token_hex(4)}"
     ledger = None
-    if runner.identity().spends:
+    judged = judges.check_round(cfg, [case.record], runner.identity().batch_trials)
+    if runner.identity().spends or judged:
         ledger = Ledger(store.ledger_path(round_id), cfg.budget, round_id)
     reasons: list[str] = []
     evidence: list[dict[str, Any]] = []
@@ -360,7 +375,7 @@ def _admit(
         elif expected not in failed:
             reasons.append(f"adversarial {adv_dir.name!r} failed for {failed}, not {expected!r}")
 
-    reasons += review_problems(case.record.author.kind, case.record.author.family, review)
+    reasons += review_problems(cfg, case.record.author.kind, case.record.author.family, review)
     if reasons:
         lines = [f"case {case.case_id} not admitted: " + "; ".join(reasons)]
         lines += [evidence_line(e) for e in evidence]
