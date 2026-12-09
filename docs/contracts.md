@@ -127,6 +127,10 @@ pass_env = []                          # environment names the judge command rec
 authorities = []                       # [{id = "...", kind = "human"}]; empty = no waiver validates
                                        # and no round can be marked useful
 
+[families]
+aliases = {}                           # { <canonical id> = ["<alias>", ...] }, added to the
+                                       # shipped table; an alias naming two families is refused
+
 [gate]
 blocking = false                       # the consumer's context-file gate; advisory while false
 
@@ -411,7 +415,8 @@ AND the grader's authority: a non-deterministic grader is never blocking until a
 engine; false for a model judge even when it blocks; this, not `blocking`, decides AD-5
 promotability), `detail` (short string, no transcript content), and for judges `judge_id`,
 `judge_family`, `pair_id`, `presentation_order` (1 or 2 on an ordered observation, null on the
-result that counts), `same_family` (true when the judge's family is the case author's) and
+result that counts), `same_family` (true when the judge's family is the case author's by the
+family table of section 11, or either is unknown) and
 `item_sha256` (the digest a label names the judged item by).
 
 The `llm` grader is the engine's model judge (section 13.2). Its plugin entry point validates the
@@ -888,6 +893,17 @@ SHA-256 of the canonical JSON `{base_tree, head_tree}`), `base_commit`, `head_co
 `evalratchet fix verdict` records one; it runs the diff check first and records nothing on a
 refused diff.
 
+Model families are compared by canonical id, never as text, wherever independence is checked:
+an agent fix verifier, an agent task-validity reviewer and a model judge each count as another
+family only when both names map to different canonical ids. The shipped table maps `anthropic`
+(`claude`, `opus`, `sonnet`, `haiku`), `openai` (`gpt`, `chatgpt`, `codex`, `o1`, `o3`, `o4`),
+`google` (`gemini`, `gemma`, `palm`, `bard`), `meta` (`llama`), `mistral` (`mixtral`,
+`codestral`), `xai` (`grok`), `deepseek` and `alibaba` (`qwen`); each canonical id is its own
+alias, matching ignores case, and an alias followed by a version or variant (`claude-opus-4`,
+`gpt-5`) matches too. `[families] aliases` adds to it. A name no alias matches is unknown, and an
+unknown family is treated as the same family as any other, so it never counts as independent
+(meaning change: a family outside the table used to count as another family).
+
 `evalratchet fix reach -- PREFIX...` runs the same probe under the argv prefix an analysis or fix
 agent will be launched with (a bwrap command line ending in `--`, for example) and refuses
 (exit 2) when that launch could read any sealed case or the record store, or write a protected
@@ -1041,7 +1057,8 @@ for `first` or `second`; each ordered observation is recorded with `pair_id` and
 `presentation_order` and never blocks. When both orders prefer the same response the result that
 counts carries that verdict (pass when the trial's response is preferred); when they disagree it
 is indeterminate and advisory. Nothing is retried. A reply that is not a verdict is
-indeterminate. A judge whose `family` is the case author's is marked `same_family` and is
+indeterminate. A judge whose `family` is the case author's (section 11's family table; an
+unknown family counts as the same) is marked `same_family` and is
 advisory.
 
 ### 13.3 Calibration and the report

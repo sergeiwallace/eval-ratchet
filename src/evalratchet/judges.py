@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evalratchet import families
 from evalratchet.budget import Ledger, call_worst_case_usd, require_limits
 from evalratchet.config import Config, JudgeModel
 from evalratchet.errors import BudgetRefused, ConfigError
@@ -189,8 +190,11 @@ def case_judges(case: EvalCase) -> list[str]:
     return list(dict.fromkeys(str(n) for n in names if n))
 
 
-def same_family(case: EvalCase, family: str) -> bool:
-    return case.author.kind == "agent" and case.author.family == family
+def same_family(cfg: Config, case: EvalCase, family: str) -> bool:
+    """An agent author whose family is the judge's, or either family unknown to the table."""
+    if case.author.kind != "agent":
+        return False
+    return families.same(case.author.family, family, cfg.families.table)
 
 
 def label_set_sha256(path: Path) -> str:
@@ -336,10 +340,13 @@ def grade(
     judge = ctx.cfg.judge(spec.judge)
     jid = configured_id(ctx.cfg, spec.judge)
     instructions = prompt_text(ctx.cfg, spec.judge)
-    family = same_family(case, judge.family)
+    family = same_family(ctx.cfg, case, judge.family)
     refusals = blocking_refusals(ctx.cfg, jid)
     if family:
-        refusals.append(f"same-family: the judge and the author are both {judge.family}")
+        refusals.append(
+            f"same-family: the judge ({judge.family}) and the author ({case.author.family}) are "
+            "one family, or one is not in the family table"
+        )
     common: dict[str, Any] = {
         "type": JUDGE_TYPE,
         "judge_id": jid,

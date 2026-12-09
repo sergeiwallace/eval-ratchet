@@ -24,7 +24,7 @@ from typing import Any
 from pydantic import ValidationError
 
 import evalratchet
-from evalratchet import plugins
+from evalratchet import families, plugins
 from evalratchet.cases import suite_dir
 from evalratchet.config import Config, home_path
 from evalratchet.errors import FixDiffRefused, IntegrityRefused, Refusal, SealRefused, describe
@@ -289,16 +289,19 @@ def _verdict(
     )
 
 
-def independent(v: VerifierVerdict, author_id: str, author_family: str) -> bool:
+def independent(cfg: Config, v: VerifierVerdict, author_id: str, author_family: str) -> bool:
     """The cross-family rule: recorded for this author, not by the author, and a human or another
-    model family. A verdict recorded for another author or family never counts."""
+    model family by the family table (an unknown family is never another). A verdict recorded
+    for another author or family never counts."""
     if (v.author_id, v.author_family) != (author_id, author_family):
         return False
     if v.verifier_id == author_id:
         return False
     if v.verifier_kind == "human":
         return True
-    return bool(v.verifier_family) and v.verifier_family != author_family
+    return bool(v.verifier_family) and not families.same(
+        v.verifier_family, author_family, cfg.families.table
+    )
 
 
 def fix_gate(
@@ -312,7 +315,7 @@ def fix_gate(
     """
     checked = check_fix_diff(cfg, base, head)
     verdicts = Store(cfg.records_path).read_verdicts(checked["diff_sha256"])
-    usable = [v for v in verdicts if independent(v, author_id, author_family)]
+    usable = [v for v in verdicts if independent(cfg, v, author_id, author_family)]
     payload: dict[str, Any] = {
         **checked,
         "author_id": author_id,

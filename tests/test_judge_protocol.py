@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from evalratchet import load_config, run_suite
 from evalratchet.budget import Ledger
-from tests.helpers import cli
+from tests.helpers import cli, cli_json
 from tests.judging import CALL_USD, POINTWISE, JudgedProject
 
 
@@ -73,10 +75,15 @@ def test_given_agreeing_orders_when_no_policy_is_approved_then_their_verdict_sta
     assert "policy_ref is empty" in counted["detail"]
 
 
+@pytest.mark.parametrize(
+    ("family", "author"),
+    [("claude", "claude"), ("gpt", "codex"), ("openai", "gpt-5"), ("acme", "claude")],
+    ids=["same-name", "alias", "versioned-alias", "unknown-judge-family"],
+)
 def test_given_a_judge_of_the_authors_family_when_it_grades_then_the_verdict_is_marked_same_family_and_advisory(
-    tmp_path: Path,
+    tmp_path: Path, family: str, author: str
 ) -> None:
-    project = JudgedProject(tmp_path, "--prefer", "GOOD-1", family="claude")
+    project = JudgedProject(tmp_path, "--prefer", "GOOD-1", family=family, author_family=author)
     code, data = project.run()
     assert code == 0, data
     results = project.judge_results(data["run"]["run_id"])
@@ -99,6 +106,29 @@ def test_given_a_judge_of_another_family_when_it_grades_then_the_verdict_is_not_
     )
     assert result["pair_id"] is None and result["item_sha256"]
     assert len(project.prompts()) == 1
+
+
+def test_given_a_family_added_by_config_aliases_when_it_judges_another_family_then_it_is_not_same_family(
+    tmp_path: Path,
+) -> None:
+    extra = '[families]\naliases = { acme = ["acme-lm"] }\n'
+    project = JudgedProject(
+        tmp_path, "--prefer", "GOOD-1", spec=POINTWISE, family="acme-lm", extra=extra
+    )
+    code, data = project.run()
+    assert code == 0, data
+    (result,) = project.judge_results(data["run"]["run_id"])
+    assert result["same_family"] is False
+
+
+def test_given_an_alias_naming_two_families_when_the_config_loads_then_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    extra = '[families]\naliases = { acme = ["gpt"] }\n'
+    project = JudgedProject(tmp_path, extra=extra)
+    code, data = cli_json("validate", "--config", str(project.cfg))
+    assert code == 2
+    assert "family alias 'gpt' names both openai and acme" in data["error"]
 
 
 def test_given_a_judge_call_past_the_hard_limit_when_graded_then_the_round_is_refused_before_the_call(

@@ -69,6 +69,10 @@ label_set = ""                         # the current label set (JSONL); empty = 
 [waivers]
 authorities = []                       # [{ id = "...", kind = "human" }]
 
+[families]
+aliases = {}                           # { <canonical id> = ["<alias>"] } added to the shipped
+                                       # table; an unknown family never counts as another one
+
 [gate]
 blocking = false
 

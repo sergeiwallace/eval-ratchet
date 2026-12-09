@@ -505,7 +505,7 @@ def prepare_run(
     if full_case_set and case_ids is not None:
         cases = load_suite(cfg, suite, case_ids)
     for case in every_case:
-        require_admitted(case)
+        require_admitted(cfg, case)
     runners: dict[str, Runner] = {}
     identities: dict[str, RunnerIdentity] = {}
     for case in cases:

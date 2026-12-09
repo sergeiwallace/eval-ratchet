@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from evalratchet import families
 from evalratchet.errors import ConfigError, describe
 
 CONFIG_NAME = "evalratchet.toml"
@@ -181,6 +182,21 @@ class Waivers(Section):
     authorities: list[Authority] = Field(default_factory=list)
 
 
+class Families(Section):
+    """Aliases added to the shipped family table (`evalratchet.families`)."""
+
+    aliases: dict[str, list[str]] = Field(default_factory=dict)  # canonical id = [aliases]
+
+    @model_validator(mode="after")
+    def _one_family_per_alias(self) -> Families:
+        families.table(self.aliases)
+        return self
+
+    @property
+    def table(self) -> dict[str, str]:
+        return families.table(self.aliases)
+
+
 class Gate(Section):
     blocking: bool = False
 
@@ -215,6 +231,7 @@ class Config(Section):
     ablation: Ablation = Field(default_factory=Ablation)
     judges: Judges = Field(default_factory=Judges)
     waivers: Waivers = Field(default_factory=Waivers)
+    families: Families = Field(default_factory=Families)
     gate: Gate = Field(default_factory=Gate)
     integrity: Integrity = Field(default_factory=Integrity)
     logging: Logging = Field(default_factory=Logging)
