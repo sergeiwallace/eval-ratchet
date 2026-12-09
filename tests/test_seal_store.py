@@ -282,3 +282,38 @@ def test_given_a_copy_that_hard_links_the_template_when_made_then_no_trial_start
             pytest.fail("the trial started")
     finally:
         store.close()
+
+
+LOCKING = """
+prompt = "mkdir -p d/e && touch d/e/f && chmod 000 d/e && chmod 500 d"
+[[graders]]
+type = "exit_code"
+spec = { equals = 0 }
+"""
+
+
+def test_given_a_trial_that_locks_a_directory_in_its_copy_when_it_ends_then_the_copy_is_gone(
+    tmp_path: Path,
+) -> None:
+    cfg = self_project(tmp_path, body=LOCKING)
+    code, run_id = run(cfg, 2)
+    assert code == 0, Store(tmp_path / "rec").read_records(run_id)
+    assert list((tmp_path / "scratch").iterdir()) == []
+
+
+def test_given_a_copy_that_cannot_be_deleted_when_the_trial_ends_then_the_round_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = self_project(tmp_path, body=PASSING)
+    scratch = tmp_path / "scratch"
+    real = shutil.rmtree
+
+    def stuck(path: object, *args: object, **kwargs: object) -> None:
+        if not Path(str(path)).is_relative_to(scratch):
+            real(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shutil, "rmtree", stuck)
+    result = cli("run", "--suite", "s", "--config", str(cfg), "--json")
+    assert result.exit_code == 2
+    error = json.loads(result.stdout)["error"]
+    assert f"could not delete {scratch}/w-" in error

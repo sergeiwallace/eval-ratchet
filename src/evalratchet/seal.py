@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evalratchet.config import git_toplevel
-from evalratchet.errors import SealRefused
+from evalratchet.errors import EnvironmentRefused, SealRefused
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 # Trial-visible names stay neutral (vocabulary blinding): no engine name, no measuring words.
@@ -212,12 +212,40 @@ def verify_isolation(clone: Path, commit: str, purged: list[str]) -> None:
             raise SealRefused(f"excluded object {first} is still readable")
 
 
+def _unlock(path: Path) -> None:
+    """Give back the owner's read, write and search bits a trial may have taken off a directory."""
+    if path.is_symlink() or not path.is_dir():
+        return
+    try:
+        path.chmod(stat.S_IRWXU)
+        entries = list(path.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        _unlock(entry)
+
+
+def remove_tree(path: Path) -> None:
+    """Delete path, restoring directory permissions between attempts; refuse when it stays.
+
+    A trial can chmod a directory in its copy, and an I/O error can stop a delete part way, so a
+    path still on disk after three attempts raises EnvironmentRefused naming it.
+    """
+    for _ in range(3):
+        if not path.exists() and not path.is_symlink():
+            return
+        shutil.rmtree(path, ignore_errors=True)
+        _unlock(path)
+    if path.exists() or path.is_symlink():
+        raise EnvironmentRefused(f"could not delete {path}: it is still on disk")
+
+
 def _new_base(scratch_root: Path | None, min_free_mb: int) -> Path:
     parent = scratch_base(scratch_root)
     check_free_space(parent, min_free_mb)
     base = neutral_dir(parent)
     if git_toplevel(base) is not None:
-        shutil.rmtree(base, ignore_errors=True)
+        remove_tree(base)
         raise SealRefused(f"trial directory {base} is inside a repository")
     return base
 
@@ -348,7 +376,7 @@ class SealStore:
             check_git_dir(clone)
             verify_isolation(clone, commit, purged)
         except BaseException:
-            shutil.rmtree(base, ignore_errors=True)
+            remove_tree(base)
             raise
         self._dirs.append(base)
         made = SealTemplate(base, clone, commit, key[2], tuple(purged))
@@ -376,13 +404,21 @@ class SealStore:
             verify_isolation(clone, commit, list(tmpl.purged))
             yield SealedClone(base=base, path=clone, home=home, commit=commit)
         finally:
-            shutil.rmtree(base, ignore_errors=True)
+            remove_tree(base)
 
     def close(self) -> None:
+        """Delete every template and fixture repository; refuse naming any that stays."""
+        left = []
         while self._dirs:
-            shutil.rmtree(self._dirs.pop(), ignore_errors=True)
+            path = self._dirs.pop()
+            try:
+                remove_tree(path)
+            except EnvironmentRefused:
+                left.append(str(path))
         self._templates.clear()
         self._fixtures.clear()
+        if left:
+            raise EnvironmentRefused(f"could not delete the run's sealed templates: {left}")
 
 
 @contextmanager
