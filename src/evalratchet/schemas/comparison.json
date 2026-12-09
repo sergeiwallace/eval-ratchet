@@ -1,0 +1,205 @@
+{
+  "$defs": {
+    "CaseCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_passes": {
+          "minimum": 0,
+          "title": "Baseline Passes",
+          "type": "integer"
+        },
+        "baseline_trials": {
+          "minimum": 0,
+          "title": "Baseline Trials",
+          "type": "integer"
+        },
+        "candidate_passes": {
+          "minimum": 0,
+          "title": "Candidate Passes",
+          "type": "integer"
+        },
+        "candidate_trials": {
+          "minimum": 0,
+          "title": "Candidate Trials",
+          "type": "integer"
+        },
+        "case_id": {
+          "title": "Case Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "case_id",
+        "baseline_passes",
+        "baseline_trials",
+        "candidate_passes",
+        "candidate_trials"
+      ],
+      "title": "CaseCounts",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "verdict": {
+        "enum": [
+          "revert",
+          "hold-for-confirmation",
+          "waiver-pending"
+        ]
+      }
+    },
+    "required": [
+      "verdict"
+    ]
+  },
+  "properties": {
+    "baseline_run_id": {
+      "title": "Baseline Run Id",
+      "type": "string"
+    },
+    "candidate_dimension": {
+      "title": "Candidate Dimension",
+      "type": "string"
+    },
+    "candidate_run_id": {
+      "title": "Candidate Run Id",
+      "type": "string"
+    },
+    "changed_not_decisive": {
+      "items": {
+        "$ref": "#/$defs/CaseCounts"
+      },
+      "title": "Changed Not Decisive",
+      "type": "array"
+    },
+    "confirmation_run_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Confirmation Run Ids",
+      "type": "array"
+    },
+    "improvements": {
+      "items": {
+        "$ref": "#/$defs/CaseCounts"
+      },
+      "title": "Improvements",
+      "type": "array"
+    },
+    "key_diff": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Key Diff",
+      "type": "array"
+    },
+    "promotable": {
+      "title": "Promotable",
+      "type": "boolean"
+    },
+    "regressions": {
+      "items": {
+        "$ref": "#/$defs/CaseCounts"
+      },
+      "title": "Regressions",
+      "type": "array"
+    },
+    "review_outcome": {
+      "anyOf": [
+        {
+          "enum": [
+            "upheld",
+            "overturned",
+            "unreviewed"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Review Outcome"
+    },
+    "reviewed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed At"
+    },
+    "reviewed_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reviewed By"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "unchanged": {
+      "items": {
+        "$ref": "#/$defs/CaseCounts"
+      },
+      "title": "Unchanged",
+      "type": "array"
+    },
+    "verdict": {
+      "enum": [
+        "keep",
+        "revert",
+        "hold-for-confirmation",
+        "waiver-pending",
+        "keep-with-waiver"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "waiver_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Waiver Ref"
+    }
+  },
+  "required": [
+    "baseline_run_id",
+    "candidate_run_id",
+    "candidate_dimension",
+    "key_diff",
+    "verdict",
+    "promotable"
+  ],
+  "then": {
+    "properties": {
+      "promotable": {
+        "const": false
+      }
+    }
+  },
+  "title": "Comparison",
+  "type": "object"
+}

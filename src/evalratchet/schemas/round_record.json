@@ -1,0 +1,480 @@
+{
+  "$defs": {
+    "ComparabilityKey": {
+      "additionalProperties": false,
+      "description": "Every field is required. Null means \"not applicable to this runner\", never \"omitted\".",
+      "properties": {
+        "agent_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Agent Model"
+        },
+        "anchor_set_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Anchor Set Version"
+        },
+        "artifact_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Artifact Digest"
+        },
+        "case_set_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Case Set Sha256",
+          "type": "string"
+        },
+        "context_generation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Context Generation"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Effort"
+        },
+        "grants_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Grants Digest",
+          "type": "string"
+        },
+        "harness_commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Harness Commit"
+        },
+        "judge_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Judge Id"
+        },
+        "resource_limits": {
+          "additionalProperties": true,
+          "title": "Resource Limits",
+          "type": "object"
+        },
+        "seal_tier": {
+          "enum": [
+            "score",
+            "block"
+          ],
+          "title": "Seal Tier",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_model",
+        "effort",
+        "harness_commit",
+        "context_generation",
+        "artifact_digest",
+        "grants_digest",
+        "resource_limits",
+        "judge_id",
+        "case_set_sha256",
+        "anchor_set_version",
+        "seal_tier"
+      ],
+      "title": "ComparabilityKey",
+      "type": "object"
+    },
+    "Dependence": {
+      "additionalProperties": false,
+      "properties": {
+        "dependent_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Dependent Group"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Host"
+        },
+        "order_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Order Index"
+        },
+        "process_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Process Id"
+        },
+        "provider_cache_state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Provider Cache State"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Seed"
+        },
+        "time_bucket": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Time Bucket"
+        }
+      },
+      "required": [
+        "seed",
+        "order_index",
+        "host",
+        "time_bucket",
+        "provider_cache_state",
+        "process_id",
+        "dependent_group"
+      ],
+      "title": "Dependence",
+      "type": "object"
+    },
+    "GraderResult": {
+      "additionalProperties": false,
+      "properties": {
+        "blocking": {
+          "title": "Blocking",
+          "type": "boolean"
+        },
+        "detail": {
+          "default": "",
+          "maxLength": 500,
+          "title": "Detail",
+          "type": "string"
+        },
+        "judge_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Judge Family"
+        },
+        "judge_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Judge Id"
+        },
+        "pair_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pair Id"
+        },
+        "passed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Passed"
+        },
+        "presentation_order": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Presentation Order"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "passed",
+        "blocking"
+      ],
+      "title": "GraderResult",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "arm": {
+      "enum": [
+        "baseline",
+        "candidate"
+      ],
+      "title": "Arm",
+      "type": "string"
+    },
+    "author_family": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Author Family"
+    },
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "comparability_key": {
+      "$ref": "#/$defs/ComparabilityKey"
+    },
+    "cost_usd": {
+      "minimum": 0,
+      "title": "Cost Usd",
+      "type": "number"
+    },
+    "dependence": {
+      "$ref": "#/$defs/Dependence"
+    },
+    "ended_at": {
+      "format": "date-time",
+      "title": "Ended At",
+      "type": "string"
+    },
+    "grader_results": {
+      "items": {
+        "$ref": "#/$defs/GraderResult"
+      },
+      "title": "Grader Results",
+      "type": "array"
+    },
+    "invocation_id": {
+      "title": "Invocation Id",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "pass",
+        "fail",
+        "error"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "plugin_arm": {
+      "anyOf": [
+        {
+          "enum": [
+            "with",
+            "without"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Plugin Arm"
+    },
+    "previous_record_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Previous Record Sha256",
+      "type": "string"
+    },
+    "record_id": {
+      "title": "Record Id",
+      "type": "string"
+    },
+    "record_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Record Sha256",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "seal_tier": {
+      "enum": [
+        "score",
+        "block"
+      ],
+      "title": "Seal Tier",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+    },
+    "trace_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Trace Ref"
+    },
+    "trial": {
+      "minimum": 1,
+      "title": "Trial",
+      "type": "integer"
+    },
+    "writer_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Writer Id"
+    }
+  },
+  "required": [
+    "record_id",
+    "run_id",
+    "arm",
+    "case_id",
+    "trial",
+    "invocation_id",
+    "author_family",
+    "seal_tier",
+    "dependence",
+    "comparability_key",
+    "outcome",
+    "grader_results",
+    "trace_ref",
+    "cost_usd",
+    "started_at",
+    "ended_at",
+    "previous_record_sha256",
+    "record_sha256"
+  ],
+  "title": "RoundRecord",
+  "type": "object"
+}
