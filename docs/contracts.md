@@ -1,0 +1,294 @@
+# evalratchet contracts
+
+This file specifies the four interfaces other code builds against: the config schema, the case
+format, the runner and grader protocols, the result records and the CLI. Each carries a
+`schema_version`. A change that removes or renames a field, or changes a meaning, bumps it and is
+listed in `CHANGELOG.md`. Adding an optional field does not.
+
+Contract version: `1`.
+
+## 1. Config: `evalratchet.toml`
+
+One TOML file at the consuming repository's root (or passed with `--config`). It is read at call
+time on every command, never cached across commands. Unknown keys are an error.
+
+```toml
+schema_version = 1
+
+[project]
+name = "example"                       # required; used in run ids and telemetry
+cases_dir = "evals"                    # suites live in <cases_dir>/<suite>/<case>/case.toml
+records_dir = "~/.local/state/evalratchet/example"
+                                       # runner-owned store; must resolve OUTSIDE the repository
+                                       # and outside every trial workspace
+
+[[suites]]
+name = "example"
+kind = "regression"                    # regression | capability
+trials = 3                             # k per case for a development round
+runner = "command"                     # default runner for cases that name none
+split = "development"                  # development | sealed
+
+[runners.command]                      # per-runner settings; keys are runner-defined
+timeout_s = 120
+
+[runners.claude-cli]
+model = "claude-sonnet-x"              # recorded in the comparability key
+effort = "medium"
+max_turns = 20
+per_trial_cap_usd = 0.50
+
+[seal]
+tier = "score"                         # score | block (see section 6)
+scratch_root = ""                      # empty = the system temp dir; never inside a repository
+min_free_mb = 2048
+exclude_paths = ["evals"]              # removed from every trial clone
+
+[admission]
+max_concurrency = 1
+command = []                           # optional argv run before each trial launch:
+                                       # exit 0 = admit, exit 2 = hold (run one at a time and
+                                       # re-check), anything else = refuse the trial
+
+[budget]
+soft_limit_usd = 5.0
+hard_limit_usd = 10.0
+limit_source = "decision:docs/plans/example.md#D-8"
+                                       # required when any runner can spend; a round refuses
+                                       # without it
+
+[compare]
+confirm_trials = 10                    # trials per arm in a confirmation run
+confidence = 0.95
+
+[judges]
+policy_ref = ""                        # empty = every model judge is advisory
+
+[waivers]
+authorities = []                       # [{id = "...", kind = "human"}]; empty = no waiver validates
+
+[gate]
+blocking = false                       # the consumer's context-file gate; advisory while false
+
+[logging]
+format = "json"                        # json | console
+level = "info"
+
+[telemetry]
+enabled = true                         # spans are created; they go nowhere without an exporter
+otlp_endpoint = ""                     # empty = no export; set to send OTLP over HTTP
+```
+
+## 2. Case: `case.toml`
+
+A case is a directory `<cases_dir>/<suite>/<case_id>/` holding `case.toml` and any fixture files.
+
+```toml
+schema_version = 1
+case_id = "hook-refuses-hidden-missing-haystack"
+summary = "The probe guard refuses ls of a missing path with stderr discarded"
+kind = "regression"                    # capability | regression; defaults to the suite's
+runner = "command"                     # optional; defaults to the suite's runner
+origin = { type = "lesson", ref = "probe-haystack-guard, 2026-10-05" }
+                                       # type: bug | lesson | held | escape
+author = { id = "someone", kind = "agent", family = "claude" }
+
+prompt = "..."                         # or prompt_file = "prompt.md"
+workspace = { fixture = "fixture" }    # a directory beside case.toml, copied into a git repo
+                                       # or: workspace = { repo = "<url or path>", commit = "<sha>" }
+grants = ["bash"]                      # tool grants for agent runners; recorded in the key
+
+[[graders]]
+type = "exit_code"                     # exit_code | command | file_exists | regex | tool_used |
+                                       # tool_order | llm
+spec = { equals = 2 }
+blocking = true
+
+[[graders]]
+type = "regex"
+spec = { target = "stderr", pattern = "BLOCKED" }
+blocking = true
+
+[validation]                           # written by `evalratchet admit`, never by hand
+reference_passes = true
+null_fails = true
+adversarial_solutions = [{ id = "always-exit-0", expected_failure = "exit_code", observed_failure = "exit_code" }]
+task_validity_review = { reviewer = "r", reviewer_kind = "agent", reviewer_family = "codex", rubric_version = "1", no_unstated_requirements = true, reviewed_at = "2026-12-09T00:00:00Z" }
+validated_at = "2026-12-09T00:00:00Z"
+```
+
+A case directory may also hold `reference/` (the reference solution), `null/` and
+`adversarial/<id>/`, which admission applies to the workspace in turn.
+
+## 3. Runner protocol
+
+A runner executes one trial of one case inside a sealed workspace the engine prepared. It is a
+class registered under the entry-point group `evalratchet.runners`:
+
+```toml
+[project.entry-points."evalratchet.runners"]
+command = "evalratchet.runners.command:CommandRunner"
+```
+
+```python
+class Runner(Protocol):
+    name: str                                    # the config key and entry-point name
+
+    def __init__(self, settings: dict) -> None: ...   # its [runners.<name>] table
+
+    def identity(self) -> RunnerIdentity:
+        """Side-effect free. Returns the fields that enter the comparability key:
+        agent_model, effort, runner_version, resource_limits, and whether it can spend money
+        (spends: bool) plus its per-trial cap in USD when it can."""
+
+    def run_trial(self, case: EvalCase, workspace: TrialWorkspace, trial: TrialSpec) -> TrialResult:
+        """Run one trial. Must not write outside workspace.path and workspace.artifacts_dir.
+        Must not read records_dir, the sealed store, or any path not in workspace."""
+```
+
+`TrialWorkspace`: `path` (the sealed clone), `artifacts_dir` (runner-owned, outside the clone, for
+transcripts and output), `env` (the enumerated environment names allowed into the trial),
+`commit` (the pinned commit).
+
+`TrialSpec`: `run_id`, `case_id`, `trial` (1-based), `seed`, `order_index`.
+
+`TrialResult`: `exit_state` (`completed | timeout | error`), `exit_code` (int or null),
+`stdout_path`, `stderr_path`, `transcript_path` (null for runners without one), `tool_calls`
+(ordered list of tool names, empty when unknown), `cost_usd` (float, 0 for runners that do not
+spend), `usage` (dict, runner-defined), `started_at`, `ended_at`. Paths point into
+`artifacts_dir`; content is never inlined.
+
+## 4. Grader protocol
+
+Registered under `evalratchet.graders`:
+
+```python
+class Grader(Protocol):
+    type: str
+    deterministic: bool                          # False for model judges
+
+    def grade(self, case: EvalCase, spec: dict, result: TrialResult, workspace: TrialWorkspace) -> GraderResult: ...
+```
+
+`GraderResult`: `type`, `passed` (bool, or null for indeterminate), `blocking` (the case's flag
+AND the grader's authority: a non-deterministic grader is never blocking until a calibration under
+`judges.policy_ref` allows it), `detail` (short string, no transcript content), and for judges
+`judge_id`, `judge_family`, `pair_id`, `presentation_order`.
+
+A trial's outcome is `pass` when every blocking grader passed, `fail` when any blocking grader
+failed, and `error` when the runner did not complete.
+
+## 5. Records
+
+Every record is a pydantic model with a committed JSON Schema at
+`src/evalratchet/schemas/<record>.json`. Field lists follow the eval-driven loop design's Data
+Model section exactly; the engine adds `schema_version` to each.
+
+- `EvalCase`: section 2.
+- `SuiteRun`: `run_id`, `suite`, `arm` (`baseline | candidate`), `plugin_arm` (`with | without |
+  null`), `split`, `candidate_dimension`, `case_set_sha256`, `trial_count`, `member_record_ids[]`,
+  `normalized_key_sha256`, `state` (`running | complete | kept | reverted | invalid`),
+  `started_at`, `ended_at`.
+- `RoundRecord` (one per case trial): `record_id`, `run_id`, `arm`, `plugin_arm`, `case_id`,
+  `trial`, `invocation_id`, `writer_id`, `author_family`, `seal_tier`, `dependence` (`seed`,
+  `order_index`, `host`, `time_bucket`, `provider_cache_state`, `process_id`, `dependent_group`),
+  `comparability_key` (`agent_model`, `effort`, `harness_commit`, `context_generation`,
+  `artifact_digest`, `grants_digest`, `resource_limits`, `judge_id`, `case_set_sha256`,
+  `anchor_set_version`, `seal_tier`; every field present, null allowed only where the design says),
+  `outcome` (`pass | fail | error`), `grader_results[]`, `trace_ref` (a path or hash, never
+  content), `cost_usd`, `started_at`, `ended_at`, `previous_record_sha256`, `record_sha256`,
+  `signature` (null until signing lands).
+- `Comparison`: `baseline_run_id`, `candidate_run_id`, `candidate_dimension`, `key_diff`,
+  `regressions[]`, `improvements[]`, `unchanged[]`, `changed_not_decisive[]`,
+  `confirmation_run_ids[]`, `verdict` (`keep | revert | hold-for-confirmation | waiver-pending |
+  keep-with-waiver`), `promotable` (bool), `waiver_ref`, `review_outcome`, `reviewed_by`,
+  `reviewed_at`. Each list entry is `{case_id, baseline_passes, baseline_trials, candidate_passes,
+  candidate_trials}`.
+- `WaiverRecord`, `BudgetLedger`, `JudgeCalibration`: as in the design's Data Model.
+
+### Store layout
+
+```text
+<records_dir>/
+  runs/<run_id>/suite_run.json
+  runs/<run_id>/records.jsonl        append-only; one RoundRecord per line, hash-chained
+  runs/<run_id>/artifacts/<case_id>/<trial>/   stdout, stderr, transcript, diff
+  comparisons/<baseline>__<candidate>.json
+  ledgers/<run_id>.json
+  logs/<run_id>.jsonl                structured log events
+```
+
+`record_sha256` is the SHA-256 of the record's canonical JSON (sorted keys, no whitespace,
+`record_sha256` and `signature` omitted). `previous_record_sha256` is the previous line's
+`record_sha256`, or the SuiteRun's `run_id` digest for the first line. `evalratchet verify`
+recomputes the chain and refuses any break.
+
+`run_id` format: `<project>-<suite>-<UTC yyyymmddThhmmssZ>-<8 hex>`.
+
+## 6. Sealing tiers
+
+- `score`: a fresh clone of only the pinned commit in a new directory under `seal.scratch_root`,
+  with every ref but a detached HEAD removed and a check that no other commit or ref resolves;
+  `seal.exclude_paths` removed; the clone deleted after grading; the free-space floor checked
+  before each trial; admission before each launch.
+- `block`: `score` plus a bubblewrap sandbox that mounts only the clone and declared fixtures,
+  passes only enumerated environment names, and refuses negative probes for filesystem, network,
+  credential, process, transcript and sibling-clone channels before the agent starts. A missing
+  control aborts the trial.
+
+The tier is recorded in every RoundRecord and in its comparability key, so a `score` run is never
+the baseline for a `block` run.
+
+## 7. CLI
+
+```text
+evalratchet --version
+evalratchet init [DIR]                      write a template evalratchet.toml and an example suite
+evalratchet validate [--config PATH]        check config and every case
+evalratchet admit CASE_DIR [--reviewer ...] run admission (reference, null, adversarial) and
+                                            write the validation table
+evalratchet run --suite NAME [--arm baseline|candidate] [--candidate-dimension FIELD]
+                [--trials K] [--case ID ...] [--artifact-digest SHA]
+evalratchet report RUN_ID [--summary] [--json]
+evalratchet compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--confirm] [--json]
+evalratchet verify RUN_ID [--rerun]
+evalratchet mcp                             serve the MCP tools over stdio
+```
+
+Every command takes `--config PATH` and `--json` (machine-readable output on stdout; logs go to
+stderr).
+
+Exit codes, fixed:
+
+| Code | Meaning |
+|---|---|
+| 0 | Success; for `compare`, verdict `keep` |
+| 1 | Internal error |
+| 2 | Refusal: invalid config or case, admission refused, budget refused, key mismatch, chain broken |
+| 3 | `compare` verdict `hold-for-confirmation` or `waiver-pending` |
+| 4 | `compare` verdict `revert` |
+| 5 | `run` completed with at least one failing or erroring trial |
+
+## 8. MCP tools
+
+`evalratchet mcp` (extra `mcp`) exposes: `list_suites`, `validate`, `run_suite(suite, arm,
+trials?, cases?)`, `report(run_id)`, `compare(baseline_run_id, candidate_run_id)` and
+`verify(run_id)`. Each returns the same JSON the CLI's `--json` prints.
+
+## 9. Python API
+
+```python
+from evalratchet import load_config, run_suite, compare_runs, verify_run, report
+
+cfg = load_config("evalratchet.toml")
+run = run_suite(cfg, suite="example", arm="baseline")      # -> SuiteRun
+cmp = compare_runs(cfg, baseline_run_id, candidate_run_id)  # -> Comparison
+```
+
+## 10. Telemetry and logs
+
+Spans: `evalratchet.run` (attributes `evalratchet.run_id`, `evalratchet.suite`,
+`evalratchet.arm`), `evalratchet.trial` (`evalratchet.case_id`, `evalratchet.trial`,
+`gen_ai.request.model` when known), `evalratchet.grade` (`evalratchet.grader.type`). Logs are
+structlog events with `run_id`, `case_id` and `trial` bound, written to stderr and to
+`logs/<run_id>.jsonl`. Neither ever carries prompt, transcript or secret content.

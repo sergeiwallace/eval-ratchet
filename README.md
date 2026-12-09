@@ -1,0 +1,74 @@
+# evalratchet
+
+evalratchet checks changes to a coding-agent harness the way a test suite checks code. It runs a
+fixed set of recorded agent tasks several times, compares each task with the last kept run, and
+keeps the change only if no reliable task got worse. Like a ratchet, it moves one way: gains are
+kept and regressions are refused.
+
+It is a small, config-driven Python library with a CLI, an MCP server and an agent plugin. The
+trials themselves run through tools that already do that well: a plain subprocess for
+deterministic cases, a headless coding-agent CLI, Claude Code's plugin eval runner, or
+[Inspect AI](https://inspect.aisi.org.uk/). evalratchet adds what those tools leave out: a
+comparability key that refuses to compare runs that differ in more than the change under test, a
+per-case keep-or-revert rule with confirmation runs, reliability bounds stated with every claim, a
+budget that is reserved before any paid call, and append-only, hash-chained records.
+
+Status: early development (0.x). The record and config formats are versioned and may change before
+1.0; see [CHANGELOG.md](CHANGELOG.md).
+
+## Install
+
+```bash
+uv tool install git+https://github.com/sergeiwallace/evalratchet
+# with the MCP server and OpenTelemetry export:
+uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet"
+```
+
+## Quick start
+
+```bash
+mkdir my-evals && cd my-evals
+evalratchet init            # writes evalratchet.toml and an example suite
+evalratchet validate
+evalratchet run --suite example
+evalratchet report <run-id>
+```
+
+`run` prints a run id. `report` shows each case's pass count over its trials and the one-sided 95%
+bound on its failure rate that the count supports.
+
+To test a change, run the suite before it (`--arm baseline`) and after it (`--arm candidate
+--candidate-dimension artifact_digest --artifact-digest <sha>`), then:
+
+```bash
+evalratchet compare <baseline-run-id> <candidate-run-id>
+```
+
+The verdict is `keep`, `hold-for-confirmation` (a reliable case failed at least once; run
+`compare --confirm` to settle it), or `revert`. Exit codes are listed in
+[docs/contracts.md](docs/contracts.md#7-cli).
+
+## The four loops
+
+evalratchet uses the loop vocabulary from LangChain's
+["The art of loop engineering"](https://www.langchain.com/blog/the-art-of-loop-engineering): an
+agent loop, a verification loop, event-driven loops, and a hill-climbing loop that improves the
+harness from what it observes. evalratchet is the gate between a proposed harness change and its
+deployment in the last of these, and a slower tier of the verification loop.
+
+## Configure
+
+Everything is in one TOML file read at call time. The full schema, the case format, the runner and
+grader protocols and the record formats are in [docs/contracts.md](docs/contracts.md). The design
+rationale is in [docs/architecture.md](docs/architecture.md).
+
+## Extend
+
+Runners and graders are plugins discovered through Python entry points
+(`evalratchet.runners`, `evalratchet.graders`). A package that declares one is picked up when it is
+installed in the same environment.
+
+## Help, security and license
+
+Questions and bugs: GitHub issues. Security reports: see [SECURITY.md](SECURITY.md). Licensed
+under the Apache License 2.0; see [LICENSE](LICENSE).
