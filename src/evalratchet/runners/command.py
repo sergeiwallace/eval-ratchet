@@ -21,10 +21,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evalratchet import __version__, sandbox
 from evalratchet.config import home_path
+from evalratchet.logging import get_logger
 from evalratchet.protocols import RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import EvalCase
 
 BASE_ENV = ("PATH", "LANG")
+SHIM_FIXES = (
+    "Put a real interpreter first on the run's PATH, name the interpreter by absolute path, or "
+    "add its installation prefix to [runners.command] ro_paths."
+)
 
 
 class CommandSettings(BaseModel):
@@ -50,6 +55,14 @@ def trial_argv(case: EvalCase) -> list[str]:
     if case.command is not None:
         return list(case.command.argv)
     return ["bash", "-c", case.prompt]
+
+
+def executables(case: EvalCase) -> list[str]:
+    """The names the trial sandbox resolves and mounts: argv[0] when it is a bare name or an
+    absolute path (a relative path lies in the clone, already mounted), then `requires`."""
+    argv0 = trial_argv(case)[0]
+    first = [argv0] if "/" not in argv0 or os.path.isabs(argv0) else []
+    return [*first, *(case.command.requires if case.command else [])]
 
 
 def run_process(
@@ -127,6 +140,21 @@ class CommandRunner:
             resource_limits={"timeout_s": self.settings.timeout_s},
         )
 
+    def check_case(self, case: EvalCase) -> None:
+        """Before any trial: refuse a Python shim script among the executables, unless
+        `ro_paths` is set, when it only warns (those mounts may hold what the shim starts)."""
+        path = os.environ.get("PATH")
+        shims = []
+        for name in executables(case):
+            found = shutil.which(name, path=path)
+            shim = sandbox.python_shim(name, Path(found)) if found else None
+            if shim is not None:
+                shims.append(shim)
+        if shims and self.settings.ro_paths:
+            get_logger().warning("sandbox.python_shim", case=case.case_id, found="; ".join(shims))
+            return
+        sandbox.refuse_python_shims(shims, f"case {case.case_id}", SHIM_FIXES)
+
     def run_trial(self, case: EvalCase, workspace: TrialWorkspace, trial: TrialSpec) -> TrialResult:
         cmd = case.command
         cwd = workspace.path / cmd.cwd if cmd and cmd.cwd else workspace.path
@@ -166,8 +194,7 @@ class CommandRunner:
                 started_at=started,
                 ended_at=datetime.now(UTC),
             )
-        names = [argv[0], *required] if bare else list(required)
-        box = jail(self.settings, workspace, cwd, names, env.get("PATH"))
+        box = jail(self.settings, workspace, cwd, executables(case), env.get("PATH"))
         bwrap_path = sandbox.bwrap()
         if self.settings.rw_paths and workspace.protected is not None:
             rw = [home_path(raw) for raw in self.settings.rw_paths]

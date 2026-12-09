@@ -306,7 +306,7 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
 def _admit(
     cfg: Config, case_dir: Path, review: TaskValidityReview | None, seals: SealStore
 ) -> Validation:
-    from evalratchet.engine import execute_trial, resolve_harness_commit
+    from evalratchet.engine import check_case, execute_trial, resolve_harness_commit
 
     case_dir = case_dir.resolve()
     suite = find_case_suite(cfg, case_dir)
@@ -320,6 +320,7 @@ def _admit(
     if review is None and case.record.validation is not None:
         review = case.record.validation.task_validity_review
     runner = build_runner(cfg, case.runner)
+    check_case(runner, case)
     harness_commit = resolve_harness_commit(cfg, None)
     store = Store(cfg.records_dir())
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")

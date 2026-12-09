@@ -91,6 +91,13 @@ def build_runner(cfg: Config, name: str) -> Runner:
         raise ConfigError(describe(f"{cfg.path}: runners.{name}", exc)) from exc
 
 
+def check_case(runner: Runner, case: LoadedCase) -> None:
+    """The runner's own pre-trial check of a case's executables, for a runner that has one."""
+    check = getattr(runner, "check_case", None)
+    if check is not None:
+        check(case.record)
+
+
 def resolve_harness_commit(cfg: Config, commit: str | None) -> str | None:
     """The commit under test: --commit, else HEAD of the config's repository, else None."""
     if cfg.repo_root is None:
@@ -635,6 +642,8 @@ def prepare_run(
         if case.runner not in runners:
             runners[case.runner] = build_runner(cfg, case.runner)
             identities[case.runner] = runners[case.runner].identity()
+    for case in cases:
+        check_case(runners[case.runner], case)
     spending = [i for i in identities.values() if i.spends]
     if spending:
         require_limits(cfg.budget)
