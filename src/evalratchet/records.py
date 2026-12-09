@@ -331,6 +331,8 @@ class Comparison(Record):
     # What stopped a launch this comparison asked for (a refused confirmation run, say); the
     # verdict stands on what was recorded before it.
     refusals: list[str] = Field(default_factory=list)
+    # Why each waiver filed for this comparison does not validate.
+    waiver_problems: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _non_promotable(self) -> Comparison:

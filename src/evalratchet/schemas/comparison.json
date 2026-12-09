@@ -281,6 +281,13 @@
       "title": "Verdict",
       "type": "string"
     },
+    "waiver_problems": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Waiver Problems",
+      "type": "array"
+    },
     "waiver_ref": {
       "anyOf": [
         {

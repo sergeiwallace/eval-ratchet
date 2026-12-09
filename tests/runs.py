@@ -92,7 +92,9 @@ def fixture_run(
             comparability_key=keys[case_id],
             cost_usd=cost_usd,
             wall_seconds=wall_seconds,
-            grader_results=[{"type": "exit_code", "passed": outcome == "pass", "blocking": True}],
+            grader_results=[]
+            if outcome == "error"
+            else [{"type": "exit_code", "passed": outcome == "pass", "blocking": True}],
         )
         members.append(store.append_record(run_id, fields).record_id)
     done = run.model_copy(

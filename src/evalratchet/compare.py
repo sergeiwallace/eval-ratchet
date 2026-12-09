@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from evalratchet import waivers
 from evalratchet.bounds import failure_rate_lower_bound, failure_rate_upper_bound
 from evalratchet.config import Config
 from evalratchet.engine import execute_runs, key_differences, normalized_key, prepare_run
@@ -305,17 +306,40 @@ def suspected(lists: dict[str, list[CaseCounts]]) -> list[str]:
     )
 
 
-def decide(lists: dict[str, list[CaseCounts]], split: str) -> tuple[str, bool]:
-    """(verdict, promotable) from the lists.
+def deterministic_failures(cand_confirmation: Arm) -> set[str]:
+    """Cases with a confirmation trial that a blocking (so deterministic) grader failed."""
+    return {
+        case_id
+        for case_id, recs in cand_confirmation.by_case.items()
+        if any(g.blocking and g.passed is False for r in recs for g in r.grader_results)
+    }
 
-    A suspected regression holds the verdict; a confirmed one reverts. A keep is promotable.
+
+def decide(
+    lists: dict[str, list[CaseCounts]],
+    split: str,
+    waived: waivers.WaiverCheck,
+    deterministic: set[str],
+) -> tuple[str, bool, str | None]:
+    """(verdict, promotable, waiver_ref) from the lists.
+
+    A suspected regression holds the verdict. Confirmed regressions revert, unless waivers that
+    validate cover every one of them (keep-with-waiver) or a waiver is filed that does not
+    (waiver-pending). A waived regression a deterministic grader caught (AD-5), or any waived
+    regression on the sealed split, leaves the candidate not promotable.
     """
     regressions = lists["regressions"]
     if any(c.status == "suspected" for c in regressions):
-        return "hold-for-confirmation", False
-    if any(c.status == "confirmed" for c in regressions):
-        return "revert", False
-    return "keep", True
+        return "hold-for-confirmation", False, None
+    confirmed = {c.case_id for c in regressions if c.status == "confirmed"}
+    if not confirmed:
+        return "keep", True, None
+    if confirmed <= waived.covered:
+        promotable = split != "sealed" and not confirmed & deterministic
+        return "keep-with-waiver", promotable, ",".join(waived.refs)
+    if waived.filed:
+        return "waiver-pending", False, None
+    return "revert", False, None
 
 
 def _latest_complete(runs: list[SuiteRun], arm: str) -> SuiteRun | None:
@@ -518,10 +542,15 @@ def _assess(
     confirmation = launched
     if confirmation is None and pending:
         confirmation = existing_confirmation(store, cid, base, cand, pending)
+    deterministic: set[str] = set()
     if confirmation is not None and pending:
         apply_confirmation(lists, *confirmation, cfg.compare.confidence)
-    verdict, promotable = decide(lists, cand.run.split)
+        deterministic = deterministic_failures(confirmation[1])
+    waived = waivers.check(cfg, store, cid, base.run.run_id, cand.run.run_id)
+    verdict, promotable, waiver_ref = decide(lists, cand.run.split, waived, deterministic)
     cmp = Comparison(
+        waiver_ref=waiver_ref,
+        waiver_problems=list(waived.problems),
         comparison_id=cid,
         baseline_run_id=base.run.run_id,
         candidate_run_id=cand.run.run_id,
