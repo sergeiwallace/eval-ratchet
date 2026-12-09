@@ -1,10 +1,11 @@
 """Model judges: judge ids and the blind, both-orders protocol (design T-3.1 and T-3.3).
 
-A judge id is a digest of what decides a judge's verdicts: its prompt text, its model id and its
-grading parameters, together with the framing text the engine wraps around every prompt. Change
-any of them and the id changes, so a calibration or a comparison never carries over to a judge
-that is not the one measured. The command that reaches the model, its family and its limits do
-not enter the id.
+A judge id is a digest of what decides a judge's verdicts: its prompt text, its model id, its
+grading parameters and its effective invocation (the command's argv, the bytes of the files it
+names, the input limit and the environment names passed), together with the framing text the
+engine wraps around every prompt. Change any of them and the id changes, so a calibration or a
+comparison never carries over to a judge that is not the one measured. Only the judge's family,
+its timeout and the environment's values stay out of the id.
 
 The engine makes every judge call itself, through the command runner's process path and the
 round's budget ledger: each call is reserved with `Ledger.reserve_call` before it starts and
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,7 +30,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evalratchet.budget import Ledger, call_worst_case_usd, require_limits
-from evalratchet.config import Config
+from evalratchet.config import Config, JudgeModel
 from evalratchet.errors import BudgetRefused, ConfigError
 from evalratchet.protocols import TrialResult, TrialWorkspace
 from evalratchet.records import (
@@ -54,16 +56,48 @@ PAIRWISE = (
 )
 
 
-def judge_id(prompt: str, model: str, params: dict[str, Any] | None = None) -> str:
-    """`judge-<16 hex>` over the prompt text, the model id, the grading parameters and the
-    engine's framing templates."""
+def judge_id(
+    prompt: str,
+    model: str,
+    params: dict[str, Any] | None = None,
+    invocation: dict[str, Any] | None = None,
+) -> str:
+    """`judge-<16 hex>` over the prompt text, the model id, the grading parameters, the
+    effective invocation (`invocation(...)`) and the engine's framing templates."""
     body = {
         "prompt": prompt,
         "model": model,
         "params": params or {},
+        "invocation": invocation or {},
         "templates": [POINTWISE, PAIRWISE],
     }
     return "judge-" + sha256_text(canonical_json(body))[:16]
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def invocation(judge: JudgeModel) -> dict[str, Any]:
+    """What reaches the model besides the prompt: the argv, the digest of every file it names
+    (the executable as PATH resolves it, and each absolute path argument), the input limit,
+    which decides what is sent, and the names (never values) of the environment passed."""
+    files: dict[str, str] = {}
+    for i, arg in enumerate(judge.command):
+        found = shutil.which(arg) if i == 0 else None
+        path = Path(found or arg)
+        if (found or path.is_absolute()) and path.is_file():
+            files[arg] = _file_sha256(path.resolve())
+    return {
+        "argv": list(judge.command),
+        "files": files,
+        "max_input_tokens": judge.max_input_tokens,
+        "pass_env": sorted(judge.pass_env),
+    }
 
 
 def prompt_text(cfg: Config, name: str) -> str:
@@ -75,10 +109,11 @@ def prompt_text(cfg: Config, name: str) -> str:
 
 
 def configured_id(cfg: Config, name: str) -> str:
-    """The judge id of a configured judge, from its prompt file as it reads now."""
+    """The judge id of a configured judge, from its prompt file and the files its command
+    names as they read now."""
     judge = cfg.judge(name)
     params = {**judge.params, "max_output_tokens": judge.max_output_tokens}
-    return judge_id(prompt_text(cfg, name), judge.model, params)
+    return judge_id(prompt_text(cfg, name), judge.model, params, invocation(judge))
 
 
 # The protocol ------------------------------------------------------------------------------

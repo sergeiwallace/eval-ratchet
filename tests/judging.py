@@ -23,8 +23,9 @@ def judge_table(
     family: str = "codex",
     model: str = "j-1",
     params: dict[str, Any] | None = None,
+    script: Path = FAKE,
 ) -> str:
-    argv = [sys.executable, str(FAKE), *fake_args]
+    argv = [sys.executable, str(script), *fake_args]
     table = f"""
 [judges.models.{name}]
 command = {json.dumps(argv)}
@@ -84,7 +85,9 @@ class JudgedProject:
         self.root = tmp_path / "p"
         self.records = tmp_path / "rec"
         self.log = tmp_path / "judge-prompts.jsonl"
-        args = (*fake_args, "--log", str(self.log))
+        # One token, so the judge id does not take the log, which the judge writes, as one of
+        # the files its command runs.
+        args = (*fake_args, f"--log={self.log}")
         text = budget_table(hard, price_model) + judge_table(*args, family=family) + extra
         self.cfg = write_config(self.root, self.records, extra=text)
         prompt = self.root / "judges" / "reviewer.md"

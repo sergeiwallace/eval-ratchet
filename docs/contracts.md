@@ -104,15 +104,17 @@ label_set = ""                         # the current label set (section 13.1); e
 
 [judges.models.reviewer]               # one table per judge an `llm` grader names (13.2)
 command = ["judge-wrapper", "--model", "claude-sonnet-x"]
-                                       # prompt on stdin, one JSON reply on stdout
+                                       # prompt on stdin, one JSON reply on stdout; the
+                                       # argv and the bytes of the files it names enter the id
 model = "claude-sonnet-x"              # priced in [budget.pricing]; enters the judge id
 family = "claude"                      # compared with the case author's family
 prompt_file = "evals/judges/reviewer.md"  # the instructions; enters the judge id
 params = { temperature = 0 }           # grading parameters; enter the judge id
-max_input_tokens = 8000                # a prompt longer than this many bytes is not sent
+max_input_tokens = 8000                # a longer prompt (in bytes) is not sent; enters the id
 max_output_tokens = 300                # enters the judge id
 timeout_s = 120
-pass_env = []                          # environment names the judge command receives
+pass_env = []                          # environment names the judge command receives; the
+                                       # names enter the id, the values never
 
 # [judges.policy]                      # required once policy_ref is set; every key required
 # min_positives = 30                   # human-failed units scored
@@ -783,7 +785,8 @@ record_verdict(cfg, base, head, "fixer", "claude", "reviewer", "agent", "codex",
 fix_gate(cfg, base, head, "fixer", "claude", launch_sha256)["decision"]  # "ship" or "hold"
 
 from evalratchet import judge_id, load_label_set, calibrate_judge, review_revert
-judge_id(prompt_text, "claude-sonnet-x", {"max_output_tokens": 300})  # "judge-<16 hex>"
+judge_id(prompt_text, "claude-sonnet-x", {"max_output_tokens": 300}, invocation)
+                                    # "judge-<16 hex>"; invocation = evalratchet.judges.invocation(cfg.judge(name))
 load_label_set(Path("labels.jsonl"))                # -> LabelSet; raises ConfigError on a bad line
 calibrate_judge(cfg, "reviewer", verdicts=Path("verdicts.jsonl"))  # -> the `calibrate --json` payload
 review_revert(cfg, comparison_id, "overturned", by="maintainer")    # -> Comparison
@@ -1009,11 +1012,15 @@ case directory is a `validate` problem, and at grading time its result is indete
 judge is not called, so no other file on the host reaches the model.
 
 The judge id is `judge-<16 hex>`, from the SHA-256 of the canonical JSON of the prompt file's
-text, the model id, the grading parameters (`params` plus `max_output_tokens`) and the engine's
-framing templates. A changed prompt, model or parameter is a new judge id; the command, family,
-limits and environment are not part of it. `evalratchet judge NAME` prints it. A case's judge
-ids, comma-joined, are its comparability key's `judge_id`, so a changed judge makes rounds not
-comparable.
+text, the model id, the grading parameters (`params` plus `max_output_tokens`), the effective
+invocation and the engine's framing templates. The invocation is the `command` argv, the SHA-256
+of each file it names (the executable as `PATH` resolves it and every absolute path argument, so
+an edited wrapper script is a new judge; pass a file the judge writes as `--opt=PATH`, one token,
+or each write changes the id), `max_input_tokens` and the sorted `pass_env` names. A
+changed prompt, model, parameter, command or wrapper file is a new judge id; only `family`,
+`timeout_s` and the environment's values are not part of it. `evalratchet judge NAME` prints it.
+A case's judge ids, comma-joined, are its comparability key's `judge_id`, so a changed judge
+makes rounds not comparable.
 
 The engine makes each call: it reserves the call with `Ledger.reserve_call` at the model's
 worst-case price for `max_input_tokens` and `max_output_tokens`, runs `command` with the prompt on

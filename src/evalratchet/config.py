@@ -127,8 +127,8 @@ class Anchors(Section):
 
 
 class JudgeModel(Section):
-    """One model judge a case's `llm` grader can name. The prompt text, model and grading
-    parameters make its judge id; the command, family, limits and environment do not."""
+    """One model judge a case's `llm` grader can name. Everything but its family, timeout and
+    environment values enters its judge id, the files its command names by their bytes."""
 
     command: list[str] = Field(min_length=1)  # prompt on stdin, one JSON reply on stdout
     model: str = Field(min_length=1)  # priced in [budget.pricing]
