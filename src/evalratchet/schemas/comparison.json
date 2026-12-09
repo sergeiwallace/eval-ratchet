@@ -1,5 +1,50 @@
 {
   "$defs": {
+    "AblationEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "changed_case_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Case Ids",
+          "type": "array"
+        },
+        "clause_id": {
+          "title": "Clause Id",
+          "type": "string"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "verdict_changed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Verdict Changed"
+        }
+      },
+      "required": [
+        "clause_id",
+        "run_id",
+        "verdict_changed"
+      ],
+      "title": "AblationEntry",
+      "type": "object"
+    },
     "ArmCounts": {
       "additionalProperties": false,
       "properties": {
@@ -98,6 +143,38 @@
       ],
       "title": "CaseCounts",
       "type": "object"
+    },
+    "NegativeControl": {
+      "additionalProperties": false,
+      "properties": {
+        "comparison_id": {
+          "title": "Comparison Id",
+          "type": "string"
+        },
+        "run_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Run Ids",
+          "type": "array"
+        },
+        "suite": {
+          "title": "Suite",
+          "type": "string"
+        },
+        "verdict": {
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "comparison_id",
+        "run_ids",
+        "verdict"
+      ],
+      "title": "NegativeControl",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -116,6 +193,21 @@
     ]
   },
   "properties": {
+    "ablation": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/AblationEntry"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ablation"
+    },
     "baseline_run_id": {
       "title": "Baseline Run Id",
       "type": "string"
@@ -180,6 +272,17 @@
       },
       "title": "Key Diff",
       "type": "array"
+    },
+    "negative_control": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NegativeControl"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "promotable": {
       "title": "Promotable",

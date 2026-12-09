@@ -184,6 +184,8 @@ class SuiteRun(Record):
     # comparison (its fresh confirmation of both arms, or one clause's ablation).
     purpose: Literal["round", "confirmation", "ablation"] = "round"
     comparison_id: str | None = None
+    negative_control_run_id: str | None = None  # the control suite's run for this candidate
+    ablation_clause: str | None = None  # for an ablation run: the clause it leaves out
 
 
 # RoundRecord ----------------------------------------------------------------------------------
@@ -296,6 +298,20 @@ class CaseCounts(ArmCounts):
     confirmation: ArmCounts | None = None
 
 
+class NegativeControl(Strict):
+    suite: str
+    comparison_id: str
+    run_ids: list[str]  # [baseline, candidate] of the control suite
+    verdict: str
+
+
+class AblationEntry(Strict):
+    clause_id: str
+    run_id: str | None  # null until the leave-one-out run exists
+    verdict_changed: bool | None  # false: removing the clause changed no case verdict (dead)
+    changed_case_ids: list[str] = Field(default_factory=list)
+
+
 class Comparison(Record):
     model_config = ConfigDict(
         extra="forbid",
@@ -333,6 +349,8 @@ class Comparison(Record):
     refusals: list[str] = Field(default_factory=list)
     # Why each waiver filed for this comparison does not validate.
     waiver_problems: list[str] = Field(default_factory=list)
+    negative_control: NegativeControl | None = None
+    ablation: list[AblationEntry] | None = None  # null: no ablation applies
 
     @model_validator(mode="after")
     def _non_promotable(self) -> Comparison:

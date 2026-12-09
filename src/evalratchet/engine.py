@@ -608,11 +608,25 @@ def run_suite(
     artifact_digest: str | None = None,
     commit: str | None = None,
 ) -> SuiteRun:
-    """Run every trial of a suite and return the completed SuiteRun."""
+    """Run every trial of a suite and return the completed SuiteRun.
+
+    A candidate round of a suite that names a `negative_control` suite then runs that suite's
+    candidate arm on the same commit and artifact, at its own trial count. Both are prepared
+    before either starts, so a control that cannot run stops the round before any trial.
+    """
     prep = prepare_run(
         cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
     )
+    control_suite = cfg.suite(suite).negative_control
+    control = None
+    if arm == "candidate" and control_suite:
+        control = prepare_run(
+            cfg, control_suite, arm, candidate_dimension, None, None, artifact_digest, commit
+        )
+        prep.run = prep.run.model_copy(update={"negative_control_run_id": control.run.run_id})
     (run,) = execute_runs([prep])
+    if control is not None:
+        execute_runs([control])
     return run
 
 

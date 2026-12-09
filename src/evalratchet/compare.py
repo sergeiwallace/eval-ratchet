@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -30,10 +31,13 @@ from evalratchet.config import Config
 from evalratchet.engine import execute_runs, key_differences, normalized_key, prepare_run
 from evalratchet.errors import EvalratchetError, KeyMismatch, Refusal
 from evalratchet.records import (
+    NON_PROMOTABLE_VERDICTS,
+    AblationEntry,
     ArmCounts,
     CaseCounts,
     Comparison,
     ComparisonRefusal,
+    NegativeControl,
     RoundRecord,
     SuiteRun,
     canonical_json,
@@ -156,6 +160,26 @@ def differences(base: Arm, cand: Arm) -> tuple[list[str], list[str]]:
     return problems, sorted(differing)
 
 
+def stored_runs(store: Store) -> Iterator[SuiteRun]:
+    """Every SuiteRun in the store that loads."""
+    for run_id in store.run_ids():
+        try:
+            yield store.read_suite_run(run_id)
+        except EvalratchetError:
+            continue
+
+
+def require_comparable(base: Arm, cand: Arm) -> list[str]:
+    """Refuse, naming every difference, unless the runs are comparable; return the key diff."""
+    problems, key_diff = differences(base, cand)
+    if problems:
+        raise KeyMismatch(
+            "the runs are not comparable: " + "; ".join(problems),
+            details={"differences": problems},
+        )
+    return key_diff
+
+
 def _eligible(run: SuiteRun, cand: SuiteRun) -> bool:
     """A kept run, or a complete baseline-arm round, of the candidate's own shape, finished
     before the candidate started."""
@@ -177,16 +201,12 @@ def eligible_baselines(store: Store, cand: Arm) -> list[SuiteRun]:
     dim = cand.run.candidate_dimension
     want = normalized_key(cand.keys, dim)
     found: list[SuiteRun] = []
-    for run_id in store.run_ids():
-        try:
-            run = store.read_suite_run(run_id)
-        except EvalratchetError:
-            continue
+    for run in stored_runs(store):
         if not _eligible(run, cand.run):
             continue
         keys = {
             r.case_id: r.comparability_key.model_dump(mode="json")
-            for r in store.read_records(run_id)
+            for r in store.read_records(run.run_id)
         }
         if normalized_key(keys, dim) == want:
             found.append(run)
@@ -204,12 +224,7 @@ def select_baseline(store: Store, cand: Arm, requested: str) -> Arm:
             )
         return load_arm(store, eligible[0].run_id, "baseline")
     base = load_arm(store, requested, "baseline")
-    problems, _ = differences(base, cand)
-    if problems:
-        raise KeyMismatch(
-            "the runs are not comparable: " + "; ".join(problems),
-            details={"differences": problems},
-        )
+    require_comparable(base, cand)
     if not _eligible(base.run, cand.run):
         raise Refusal(
             f"baseline {requested} is a {base.run.state} {base.run.arm}-arm "
@@ -365,14 +380,7 @@ def existing_confirmation(
     Each arm must reproduce its original's key for every case it ran, and the pair must cover
     every suspected case; otherwise there is no confirmation yet.
     """
-    runs = []
-    for run_id in store.run_ids():
-        try:
-            run = store.read_suite_run(run_id)
-        except EvalratchetError:
-            continue
-        if run.purpose == "confirmation" and run.comparison_id == cid:
-            runs.append(run)
+    runs = [r for r in stored_runs(store) if r.purpose == "confirmation" and r.comparison_id == cid]
     b_run, c_run = _latest_complete(runs, "baseline"), _latest_complete(runs, "candidate")
     if b_run is None or c_run is None:
         return None
@@ -493,12 +501,18 @@ def record_refusal(
             )
 
 
+SEVERITY = ("keep", "keep-with-waiver", "hold-for-confirmation", "waiver-pending", "revert")
+ABLATION_DIMENSIONS = ("harness_commit", "artifact_digest")
+
+
 def compare_runs(
     cfg: Config, baseline_run_id: str, candidate_run_id: str, confirm: bool = False
 ) -> Comparison:
     """Compare a candidate run with its baseline and write the Comparison.
 
-    `baseline_run_id` may be `latest`. A refusal writes a ComparisonRefusal for the pair and
+    `baseline_run_id` may be `latest`. `confirm` launches what the verdict needs: the fresh
+    confirmation run of both arms for a suspected case and, after a keep, the leave-one-out
+    ablation of the configured clauses. A refusal writes a ComparisonRefusal for the pair and
     leaves no verdict for it.
     """
     store = Store(cfg.records_path)
@@ -507,45 +521,48 @@ def compare_runs(
         cand = load_arm(store, candidate_run_id, "candidate")
         base = select_baseline(store, cand, baseline_run_id)
         chosen = base.run.run_id
-        cmp, pending = _assess(cfg, store, base, cand, launched=None)
+        require_comparable(base, cand)
+        control = negative_control(cfg, store, cand, confirm)
+        cmp, pending = _assess(cfg, store, base, cand, None, control)
     except EvalratchetError as exc:
         record_refusal(store, chosen, candidate_run_id, exc)
         raise
     _write_verdict(store, cmp, cand.run)
-    if not (confirm and pending):
-        return cmp
-    cid = cmp.comparison_id or ""
-    try:
-        launched = launch_confirmation(cfg, cid, base, cand, pending)
-    except EvalratchetError as exc:
-        held = cmp.model_copy(update={"refusals": [*cmp.refusals, f"confirmation run: {exc}"]})
-        store.write_json(store.comparison_path(cid), held)
-        raise Refusal(
-            f"{cid}: the confirmation run was refused, so the verdict stays {cmp.verdict}: {exc}",
-            details={"comparison_id": cid, "verdict": cmp.verdict},
-        ) from exc
-    try:
-        cmp, _ = _assess(cfg, store, base, cand, launched=launched)
-    except EvalratchetError as exc:
-        record_refusal(store, chosen, candidate_run_id, exc)
-        raise
-    _write_verdict(store, cmp, cand.run)
-    return cmp
+    if confirm and pending:
+        cid = cmp.comparison_id or ""
+        try:
+            launched = launch_confirmation(cfg, cid, base, cand, pending)
+        except EvalratchetError as exc:
+            held = cmp.model_copy(update={"refusals": [*cmp.refusals, f"confirmation run: {exc}"]})
+            store.write_json(store.comparison_path(cid), held)
+            raise Refusal(
+                f"{cid}: the confirmation run was refused, so the verdict stays "
+                f"{cmp.verdict}: {exc}",
+                details={"comparison_id": cid, "verdict": cmp.verdict},
+            ) from exc
+        try:
+            cmp, _ = _assess(cfg, store, base, cand, launched, control)
+        except EvalratchetError as exc:
+            record_refusal(store, chosen, candidate_run_id, exc)
+            raise
+        _write_verdict(store, cmp, cand.run)
+    ablated = ablation(cfg, store, cmp, cand, confirm)
+    if ablated != cmp:
+        store.write_json(store.comparison_path(cmp.comparison_id or ""), ablated)
+    return ablated
 
 
 def _assess(
-    cfg: Config, store: Store, base: Arm, cand: Arm, launched: tuple[Arm, Arm] | None
+    cfg: Config,
+    store: Store,
+    base: Arm,
+    cand: Arm,
+    launched: tuple[Arm, Arm] | None,
+    control: Comparison | None,
 ) -> tuple[Comparison, list[str]]:
-    """Build the comparison from the two runs and any confirmation of them.
-
-    Returns it with the cases still awaiting a confirmation run.
-    """
-    problems, key_diff = differences(base, cand)
-    if problems:
-        raise KeyMismatch(
-            "the runs are not comparable: " + "; ".join(problems),
-            details={"differences": problems},
-        )
+    """Build the comparison from the two runs, any confirmation of them and the negative
+    control's comparison. Returns it with the cases still awaiting a confirmation run."""
+    key_diff = require_comparable(base, cand)
     cid = comparison_id(base.run.run_id, cand.run.run_id)
     lists = classify(base, cand)
     pending = suspected(lists)
@@ -558,9 +575,17 @@ def _assess(
         deterministic = deterministic_failures(confirmation[1])
     waived = waivers.check(cfg, store, cid, base.run.run_id, cand.run.run_id)
     verdict, promotable, waiver_ref = decide(lists, cand.run.split, waived, deterministic)
+    control_entry = None
+    if control is not None:
+        verdict = max(verdict, control.verdict, key=SEVERITY.index)
+        promotable = promotable and control.promotable and verdict not in NON_PROMOTABLE_VERDICTS
+        control_entry = NegativeControl(
+            suite=store.read_suite_run(control.candidate_run_id).suite,
+            comparison_id=control.comparison_id or "",
+            run_ids=[control.baseline_run_id, control.candidate_run_id],
+            verdict=control.verdict,
+        )
     cmp = Comparison(
-        waiver_ref=waiver_ref,
-        waiver_problems=list(waived.problems),
         comparison_id=cid,
         baseline_run_id=base.run.run_id,
         candidate_run_id=cand.run.run_id,
@@ -569,9 +594,131 @@ def _assess(
         split=cand.run.split,
         verdict=verdict,
         promotable=promotable,
+        waiver_ref=waiver_ref,
+        waiver_problems=list(waived.problems),
         confirmation_run_ids=[a.run.run_id for a in confirmation] if confirmation else [],
+        negative_control=control_entry,
         compared_at=datetime.now(UTC),
         **lists,
         **_carry_review(store, cid),
     )
     return cmp, suspected(lists)
+
+
+def negative_control(cfg: Config, store: Store, cand: Arm, confirm: bool) -> Comparison | None:
+    """Compare the candidate's negative-control run with that suite's latest kept baseline.
+
+    A candidate round of a suite that names a negative control must have its control run, on
+    the same candidate value; without one the comparison is refused, never kept.
+    """
+    if cand.run.purpose != "round":
+        return None
+    control_suite = cfg.suite(cand.run.suite).negative_control
+    control_id = cand.run.negative_control_run_id
+    if control_suite is None and control_id is None:
+        return None
+    if control_id is None:
+        raise Refusal(
+            f"suite {cand.run.suite!r} names negative control {control_suite!r}, but candidate "
+            f"run {cand.run.run_id} has no control run; run the candidate round again"
+        )
+    control_run = store.read_suite_run(control_id)
+    dim = cand.run.candidate_dimension or ""
+    values = {
+        key.get(dim)
+        for r in store.read_records(control_id)
+        for key in [r.comparability_key.model_dump(mode="json")]
+    }
+    want = {k.get(dim) for k in cand.keys.values()}
+    if control_run.candidate_dimension != dim or values != want:
+        raise KeyMismatch(
+            f"negative-control run {control_id} does not test the same candidate {dim}",
+            details={"differences": [f"negative control {dim}: {sorted(map(str, values))}"]},
+        )
+    try:
+        return compare_runs(cfg, LATEST, control_id, confirm=confirm)
+    except EvalratchetError as exc:
+        raise Refusal(f"negative control {control_run.suite!r}: {exc}") from exc
+
+
+def _solved(arm: Arm) -> dict[str, bool]:
+    return {c: arm.passes(c) == arm.trials(c) for c in arm.by_case}
+
+
+def ablation(cfg: Config, store: Store, cmp: Comparison, cand: Arm, confirm: bool) -> Comparison:
+    """After a keep, a leave-one-out run per configured clause (design D-16).
+
+    It applies when the verdict keeps a candidate round and `[ablation] clauses` declares two
+    or more clauses; one run per clause, at the candidate's trial count, so the clause count
+    caps it. A clause whose removal changes no case's verdict (every trial passing, or not) is
+    dead. Runs launch only with `confirm`; a clause without a run stays unmeasured.
+    """
+    clauses = cfg.ablation.clauses
+    if cmp.verdict not in ("keep", "keep-with-waiver") or len(clauses) < 2:
+        return cmp
+    if cand.run.purpose != "round":
+        return cmp
+    cid = cmp.comparison_id or ""
+    dim = cand.run.candidate_dimension or ""
+    refusals = list(cmp.refusals)
+    if dim not in ABLATION_DIMENSIONS:
+        refusals.append(f"ablation: candidate dimension {dim!r} cannot leave a clause out")
+        return cmp.model_copy(update={"refusals": refusals})
+    latest: dict[str, SuiteRun] = {}
+    for run in stored_runs(store):
+        clause_id = run.ablation_clause
+        if run.purpose != "ablation" or run.comparison_id != cid or run.state != "complete":
+            continue
+        if clause_id and (clause_id not in latest or _recency(run) > _recency(latest[clause_id])):
+            latest[clause_id] = run
+    existing = {clause_id: run.run_id for clause_id, run in latest.items()}
+    full = _solved(cand)
+    entries = []
+    for clause in clauses:
+        run_id = existing.get(clause.id)
+        if run_id is None and confirm:
+            try:
+                run_id = _ablate(cfg, cid, cand, dim, clause.id, clause.without)
+            except EvalratchetError as exc:
+                refusals.append(f"ablation of {clause.id}: {exc}")
+        if run_id is None:
+            entries.append(AblationEntry(clause_id=clause.id, run_id=None, verdict_changed=None))
+            continue
+        solved = _solved(load_arm(store, run_id, f"ablation {clause.id}"))
+        changed = sorted(c for c in full if solved.get(c) != full[c])
+        entries.append(
+            AblationEntry(
+                clause_id=clause.id,
+                run_id=run_id,
+                verdict_changed=bool(changed),
+                changed_case_ids=changed,
+            )
+        )
+    return cmp.model_copy(update={"ablation": entries, "refusals": refusals})
+
+
+def _ablate(cfg: Config, cid: str, cand: Arm, dim: str, clause_id: str, without: str) -> str:
+    """Run the candidate with one clause left out; refuse before any trial if anything but the
+    candidate dimension would change."""
+    first = next(iter(cand.keys.values()))
+    commit = without if dim == "harness_commit" else first["harness_commit"]
+    artifact = without if dim == "artifact_digest" else first["artifact_digest"]
+    prep = prepare_run(
+        cfg,
+        cand.run.suite,
+        "candidate",
+        dim,
+        cand.run.trial_count,
+        None,
+        artifact,
+        commit,
+        purpose="ablation",
+        comparison_id=cid,
+    )
+    for case_id, key in prep.keys.items():
+        outside = [f for f in key_differences(cand.keys.get(case_id, {}), key) if f != dim]
+        if outside:
+            raise KeyMismatch(f"case {case_id} would also change {', '.join(outside)}")
+    prep.run = prep.run.model_copy(update={"ablation_clause": clause_id})
+    (run,) = execute_runs([prep])
+    return run.run_id

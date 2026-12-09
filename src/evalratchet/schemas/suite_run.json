@@ -1,6 +1,18 @@
 {
   "additionalProperties": false,
   "properties": {
+    "ablation_clause": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ablation Clause"
+    },
     "arm": {
       "enum": [
         "baseline",
@@ -69,6 +81,18 @@
       },
       "title": "Member Record Ids",
       "type": "array"
+    },
+    "negative_control_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Negative Control Run Id"
     },
     "normalized_key_sha256": {
       "anyOf": [

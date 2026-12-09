@@ -89,10 +89,20 @@ def run(
         artifact_digest=artifact_digest,
         commit=commit,
     )
-    records = Store(cfg.records_path).read_records(result.run_id)
-    totals = {o: sum(1 for r in records if r.outcome == o) for o in ("pass", "fail", "error")}
-    code = EXIT_OK if totals["fail"] == totals["error"] == 0 else EXIT_FAILING
-    return {"run": result.model_dump(mode="json"), "totals": totals}, result.run_id, code
+    store = Store(cfg.records_path)
+
+    def totals_of(run_id: str) -> dict[str, int]:
+        records = store.read_records(run_id)
+        return {o: sum(1 for r in records if r.outcome == o) for o in ("pass", "fail", "error")}
+
+    totals = totals_of(result.run_id)
+    payload: dict[str, Any] = {"run": result.model_dump(mode="json"), "totals": totals}
+    failing = totals["fail"] + totals["error"]
+    if result.negative_control_run_id:
+        control = totals_of(result.negative_control_run_id)
+        payload["negative_control"] = {"run_id": result.negative_control_run_id, "totals": control}
+        failing += control["fail"] + control["error"]
+    return payload, result.run_id, EXIT_OK if failing == 0 else EXIT_FAILING
 
 
 def report_text(data: dict[str, Any], summary: bool) -> str:

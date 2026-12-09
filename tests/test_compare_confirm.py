@@ -11,52 +11,7 @@ import pytest
 from evalratchet import compare_runs, load_config
 from evalratchet.compare import improvement_confirmed, regression_confirmed
 from evalratchet.records import Comparison, PromotionRefused, require_promotable
-from evalratchet.store import Store
-from tests.conftest import git, make_repo
-from tests.helpers import cli_json, write_case, write_config
-from tests.runs import compare, compare_project, fixture_run
-
-CASE = """
-prompt = "unused"
-[command]
-argv = ["bash", "check.sh"]
-[[graders]]
-type = "exit_code"
-spec = { equals = 0 }
-"""
-SELF = 'workspace = { repo = "@self", commit = "@candidate" }'
-
-
-class Project:
-    """A git repository holding the config, one case and the script the case runs."""
-
-    def __init__(self, tmp_path: Path, extra: str = "") -> None:
-        self.root = tmp_path / "p"
-        self.cfg = write_config(self.root, tmp_path / "rec", extra=extra)
-        write_case(self.root, "guard", CASE, workspace=SELF)
-        self.store = Store(tmp_path / "rec")
-        self.counter = tmp_path / "count"
-        self.base = make_repo(self.root, {"check.sh": "exit 0\n"})
-
-    def commit(self, script: str) -> str:
-        (self.root / "check.sh").write_text(script, encoding="utf-8")
-        git(self.root, "commit", "-qam", "change")
-        return git(self.root, "rev-parse", "HEAD")
-
-    def fail_first_call(self) -> str:
-        """A candidate that fails the first trial it ever runs and passes after."""
-        return self.commit(
-            f"n=$(cat {self.counter} 2>/dev/null || echo 0)\necho $((n+1)) > {self.counter}\n"
-            '[ "$n" -ne 0 ]\n'
-        )
-
-    def run(self, arm: str, commit: str, trials: int = 3) -> str:
-        args = ["run", "--suite", "s", "--arm", arm, "--trials", str(trials)]
-        args += ["--commit", commit, "--config", str(self.cfg)]
-        if arm == "candidate":
-            args += ["--candidate-dimension", "harness_commit"]
-        _, data = cli_json(*args)
-        return data["run"]["run_id"]
+from tests.runs import Project, compare, compare_project, fixture_run
 
 
 def test_given_a_seeded_regression_when_compared_then_it_holds_and_the_confirmation_run_reverts_it(

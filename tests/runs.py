@@ -9,8 +9,9 @@ from typing import Any
 from evalratchet.engine import normalized_key
 from evalratchet.records import SuiteRun
 from evalratchet.store import Store
+from tests.conftest import git, make_repo
 from tests.factories import DIGEST, NOW, key, round_fields
-from tests.helpers import cli_json, write_config
+from tests.helpers import cli_json, write_case, write_config
 
 COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
@@ -115,3 +116,58 @@ def compare_project(tmp_path: Path, extra: str = "") -> tuple[Path, Store]:
 
 def compare(cfg: Path, *args: str) -> tuple[int, Any]:
     return cli_json("compare", *args, "--config", str(cfg))
+
+
+def script_case(script: str) -> str:
+    """A command case that runs one script of the repository under test and passes on exit 0."""
+    return (
+        f'prompt = "unused"\n[command]\nargv = ["bash", "{script}"]\n'
+        '[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
+    )
+
+
+SELF = 'workspace = { repo = "@self", commit = "@candidate" }'
+
+
+class Project:
+    """A git repository holding the config, its cases and the scripts they run.
+
+    `cases` maps (suite, case id) to the script the case runs; by default one suite `s` with
+    case `guard` running `check.sh`. Every script starts as `exit 0`.
+    """
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        extra: str = "",
+        cases: dict[tuple[str, str], str] | None = None,
+        suite_extra: str = "",
+    ) -> None:
+        cases = cases or {("s", "guard"): "check.sh"}
+        self.root = tmp_path / "p"
+        self.cfg = write_config(self.root, tmp_path / "rec", extra=extra, suite_extra=suite_extra)
+        for (suite, case_id), script in cases.items():
+            write_case(self.root, case_id, script_case(script), workspace=SELF, suite=suite)
+        self.store = Store(tmp_path / "rec")
+        self.counter = tmp_path / "count"
+        self.base = make_repo(self.root, {script: "exit 0\n" for script in cases.values()})
+
+    def commit(self, script: str, name: str = "check.sh") -> str:
+        (self.root / name).write_text(script, encoding="utf-8")
+        git(self.root, "commit", "-qam", "change")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def fail_first_call(self) -> str:
+        """A candidate that fails the first trial it ever runs and passes after."""
+        return self.commit(
+            f"n=$(cat {self.counter} 2>/dev/null || echo 0)\necho $((n+1)) > {self.counter}\n"
+            '[ "$n" -ne 0 ]\n'
+        )
+
+    def run(self, arm: str, commit: str, trials: int = 3, suite: str = "s") -> str:
+        args = ["run", "--suite", suite, "--arm", arm, "--trials", str(trials)]
+        args += ["--commit", commit, "--config", str(self.cfg)]
+        if arm == "candidate":
+            args += ["--candidate-dimension", "harness_commit"]
+        _, data = cli_json(*args)
+        return data["run"]["run_id"]
