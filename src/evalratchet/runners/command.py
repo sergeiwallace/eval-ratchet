@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 from datetime import UTC, datetime
@@ -100,10 +101,26 @@ class CommandRunner:
         stdout_path = workspace.artifacts_dir / "stdout.txt"
         stderr_path = workspace.artifacts_dir / "stderr.txt"
         started = datetime.now(UTC)
+        env = trial_env(workspace.env, workspace.home)
+        required = cmd.requires if cmd else []
+        missing = [n for n in required if shutil.which(n, path=env.get("PATH")) is None]
+        if missing:
+            reason = f"required executable(s) missing from PATH: {', '.join(missing)}"
+            stderr_path.write_text(reason + "\n", encoding="utf-8")
+            return TrialResult(
+                exit_state="error",
+                exit_code=None,
+                stdout_path=None,
+                stderr_path=stderr_path,
+                transcript_path=None,
+                started_at=started,
+                ended_at=datetime.now(UTC),
+                refusal=reason,
+            )
         state, code, pid = run_process(
             trial_argv(case),
             cwd,
-            trial_env(workspace.env, workspace.home),
+            env,
             stdout_path,
             stderr_path,
             self.settings.timeout_s,

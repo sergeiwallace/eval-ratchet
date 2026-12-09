@@ -158,7 +158,13 @@ argv = ["bash", ".claude/hooks/some-guard.sh"]   # required when the table is pr
 stdin_file = "payload.json"            # optional; relative to the case directory, fed to stdin
 cwd = "."                              # optional; relative to the clone root (the default)
 env = ["SOME_NAME"]                    # optional; environment variable NAMES passed through
+requires = ["jq"]                      # optional; executables the trial's PATH must hold
 ```
+
+Before a trial starts the runner resolves each `requires` name on the trial's `PATH`. A missing
+one is a host refusal (`TrialResult.refusal` set, the round refused with exit 2), never a failing
+trial: a guard that fails open without its tool would otherwise read as a regression on a host
+that only lacks the tool.
 
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
 fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`.

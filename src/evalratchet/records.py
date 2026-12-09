@@ -85,6 +85,7 @@ class CommandSpec(Strict):
     stdin_file: str | None = None
     cwd: str | None = None
     env: list[str] = Field(default_factory=list)
+    requires: list[str] = Field(default_factory=list)  # executables the trial's PATH must hold
 
 
 PAID_PLUGIN_GRADERS = ("llm", "baseline")

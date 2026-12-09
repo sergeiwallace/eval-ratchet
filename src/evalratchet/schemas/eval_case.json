@@ -97,6 +97,13 @@
           "title": "Env",
           "type": "array"
         },
+        "requires": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Requires",
+          "type": "array"
+        },
         "stdin_file": {
           "anyOf": [
             {
