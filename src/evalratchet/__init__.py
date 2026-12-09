@@ -20,6 +20,11 @@ _API = {
     "report": "evalratchet.engine",
     "verify_run": "evalratchet.engine",
     "compare_runs": "evalratchet.engine",
+    "DETERRENCE_SENTENCE": "evalratchet.integrity",
+    "fix_brief_header": "evalratchet.integrity",
+    "check_fix_diff": "evalratchet.integrity",
+    "record_verdict": "evalratchet.integrity",
+    "fix_gate": "evalratchet.integrity",
 }
 
 __all__ = ["__version__", *_API]

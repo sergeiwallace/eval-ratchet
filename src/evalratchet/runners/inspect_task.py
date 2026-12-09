@@ -9,8 +9,11 @@ theirs without launching again. Because every epoch comes from one process they 
 
 A trial passes when every score of its sample epoch converts to 1.0 with Inspect's
 `value_to_float` (`C`, `True`, 1). The case must resolve to one sample: a task with one sample,
-or an `[inspect].sample_id`. Inspect's own sandboxes isolate the task's tools; evalratchet does
-not wrap the Inspect process in bubblewrap. A model other than `mockllm/` can spend: the cap is
+or an `[inspect].sample_id`. The Inspect process runs in the trial sandbox
+(`evalratchet.sandbox`): the clone, the trial `HOME` and an output directory read-write, and the
+Python installation, the executable's directory, the task file and the cost config read-only; the
+task's own Inspect sandbox isolates its tools inside that. A model other than `mockllm/` can
+spend: the cap is
 passed as Inspect's per-sample `--cost-limit`, and the engine reserves the whole launch before it
 starts.
 """
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,7 +31,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evalratchet import __version__
+from evalratchet import __version__, sandbox
 from evalratchet.cases import inspect_task_file
 from evalratchet.config import expand_home
 from evalratchet.errors import CaseError, ConfigError
@@ -37,6 +41,7 @@ from evalratchet.runners.command import run_process, trial_env
 
 FREE_PROVIDERS = ("mockllm/",)
 LOG_DIR = "inspect-log"
+OUT_DIR = "o"  # trial-visible, so neutral (vocabulary blinding)
 EXTRA_MISSING = "the inspect runner needs the inspect extra: uv tool install 'evalratchet[inspect]'"
 
 
@@ -185,6 +190,28 @@ class InspectRunner:
             argv += ["--model-cost-config", expand_home(s.model_cost_config)]
         return argv
 
+    def jail(
+        self, ws: TrialWorkspace, out: Path, executable: str, task_file: Path | None
+    ) -> sandbox.Jail:
+        """The clone, HOME and out writable; Python, the executable and the task read-only."""
+        ro: list[sandbox.Mount] = []
+        for prefix in dict.fromkeys((sys.prefix, sys.base_prefix, sys.exec_prefix)):
+            ro += sandbox.visible_at(Path(prefix), directory=True)
+        for exe in (sys.executable, shutil.which(executable)):
+            if exe:
+                ro += sandbox.visible_at(Path(exe), install=True)
+        files = [task_file] if task_file is not None else []
+        if self.settings.model_cost_config:
+            files.append(Path(expand_home(self.settings.model_cost_config)))
+        ro += [sandbox.Mount(f.resolve(), f) for f in files if f.exists()]
+        mounts = (
+            sandbox.Mount(ws.path, ws.path, writable=True),
+            sandbox.Mount(ws.home, ws.home, writable=True),
+            sandbox.Mount(out, out, writable=True),
+            *dict.fromkeys(ro),
+        )
+        return sandbox.Jail(mounts=mounts, cwd=ws.path)
+
     def _launch(self, case: EvalCase, ws: TrialWorkspace, epochs: int) -> dict[int, Epoch]:
         inspect_log, to_float = _require_inspect()
         spec = case.inspect
@@ -195,12 +222,16 @@ class InspectRunner:
         if task_file is not None:
             task = str(ws.case_dir / task_file) + spec.task[len(task_file) :]
         art = ws.artifacts_dir
-        log_dir = art / LOG_DIR
+        out = ws.home.parent / OUT_DIR
+        out.mkdir(exist_ok=True)
+        log_dir = out / LOG_DIR
         env = trial_env((*ws.env, *self.settings.pass_env), ws.home)
         env.update(self.settings.set_env)
+        argv = self.argv(case, task, log_dir, epochs, out)
+        box = self.jail(ws, out, argv[0], ws.case_dir / task_file if task_file else None)
         started = datetime.now(UTC)
         state, code, pid = run_process(
-            self.argv(case, task, log_dir, epochs, art),
+            sandbox.wrap(sandbox.bwrap(), box, None, argv, ws.protected),
             ws.path,
             env,
             art / "inspect-stdout.txt",
@@ -208,6 +239,9 @@ class InspectRunner:
             self.settings.timeout_s,
         )
         ended = datetime.now(UTC)
+        if log_dir.is_dir():
+            shutil.copytree(log_dir, art / LOG_DIR, dirs_exist_ok=True)
+            log_dir = art / LOG_DIR
 
         def missing(detail: str, launch_state: str = "error") -> dict[int, Epoch]:
             return {

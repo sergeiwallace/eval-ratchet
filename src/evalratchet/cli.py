@@ -214,6 +214,93 @@ def verify(
     _execute(as_json, lambda: commands.verify(_load(config), run_id, rerun))
 
 
+fix_app = typer.Typer(
+    no_args_is_help=True, help="Loop-4 fix controls: brief, diff check, verdicts."
+)
+app.add_typer(fix_app, name="fix")
+BaseArg = Annotated[str, typer.Argument(help="The commit the fix starts from.")]
+HeadArg = Annotated[str, typer.Argument(help="The commit holding the fix.")]
+AuthorId = Annotated[str, typer.Option("--author-id", help="Who wrote the fix diff.")]
+AuthorFamily = Annotated[
+    str, typer.Option("--author-family", help="The model family of the fix's author.")
+]
+
+
+@fix_app.command("brief")
+def fix_brief(as_json: JsonOpt = False) -> None:
+    """Print the loop-4 fix brief header with the deterrence sentence."""
+    _execute(as_json, commands.fix_brief)
+
+
+@fix_app.command("check")
+def fix_check(
+    base: BaseArg, head: HeadArg, config: ConfigOpt = None, as_json: JsonOpt = False
+) -> None:
+    """Exit 2, naming each path, when BASE..HEAD edits a case, grader, fixture or anchor."""
+    _execute(as_json, lambda: commands.check_fix_diff(_load(config), base, head))
+
+
+@fix_app.command("verdict")
+def fix_verdict(
+    base: BaseArg,
+    head: HeadArg,
+    author_id: AuthorId,
+    author_family: AuthorFamily,
+    verifier_id: Annotated[str, typer.Option("--verifier-id", help="Who read the diff.")],
+    verifier_kind: Annotated[str, typer.Option("--verifier-kind", help="human or agent.")],
+    verdict: Annotated[str, typer.Option("--verdict", help="pass or fail.")],
+    verifier_family: Annotated[
+        str | None, typer.Option("--verifier-family", help="The verifier's model family.")
+    ] = None,
+    detail: Annotated[str, typer.Option("--detail", help="Short reason.")] = "",
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record a second verifier's verdict on the fix diff BASE..HEAD."""
+    _execute(
+        as_json,
+        lambda: commands.record_verdict(
+            _load(config),
+            base,
+            head,
+            author_id,
+            author_family,
+            verifier_id,
+            verifier_kind,
+            verifier_family,
+            verdict,
+            detail,
+        ),
+    )
+
+
+@fix_app.command(
+    "reach", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def fix_reach(ctx: typer.Context, config: ConfigOpt = None, as_json: JsonOpt = False) -> None:
+    """Exit 2 when an agent started by the launcher after `--` could read a sealed case.
+
+    Give the argv prefix the analysis or fix agent will run under, for example
+    `evalratchet fix reach -- bwrap --ro-bind / / --`; with none, this process is probed.
+    """
+    _execute(as_json, lambda: commands.fix_reach(_load(config), list(ctx.args)))
+
+
+@fix_app.command("gate")
+def fix_gate(
+    base: BaseArg,
+    head: HeadArg,
+    author_id: AuthorId,
+    author_family: AuthorFamily,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Exit 0 to ship, 3 to hold (no independent verdict), 2 when refused."""
+    _execute(
+        as_json, lambda: commands.fix_gate(_load(config), base, head, author_id, author_family)
+    )
+
+
 @app.command()
 def mcp(config: ConfigOpt = None) -> None:
     """Serve the MCP tools over stdio (needs the mcp extra)."""

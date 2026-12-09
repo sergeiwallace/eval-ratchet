@@ -61,3 +61,12 @@ class BudgetExceeded(Refusal):
 
 class EnvironmentRefused(Refusal):
     """The host could not run the trial (an expired credential, for example): not a failure."""
+
+
+class IntegrityRefused(EnvironmentRefused):
+    """A trial process could write a protected path or read the record store: the round stops
+    before any grader runs and no record is written."""
+
+
+class FixDiffRefused(Refusal):
+    """A loop-4 fix diff touches a protected eval asset, or an independent verifier failed it."""

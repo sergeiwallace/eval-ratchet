@@ -221,7 +221,7 @@ def launch(
     env["CLAUDE_CODE_SHELL_PREFIX"] = str(guard)
     env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
     env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(settings.max_output_tokens_per_call)
-    argv = sandbox.wrap(bwrap_path, jail, guard, [str(exe), *argv_tail])
+    argv = sandbox.wrap(bwrap_path, jail, guard, [str(exe), *argv_tail], workspace.protected)
     return run_process(
         argv, workspace.path, env, stdout_path, stderr_path, settings.timeout_s, stdin_path
     )

@@ -17,7 +17,7 @@ from evalratchet import telemetry
 from evalratchet.config import Config, load_config
 from evalratchet.errors import EvalratchetError
 
-EXIT_OK, EXIT_INTERNAL, EXIT_REFUSAL, EXIT_FAILING = 0, 1, 2, 5
+EXIT_OK, EXIT_INTERNAL, EXIT_REFUSAL, EXIT_HOLD, EXIT_FAILING = 0, 1, 2, 3, 5
 NOT_IMPLEMENTED = "not implemented in this version"
 
 Outcome = tuple[Any, str, int]
@@ -134,3 +134,71 @@ def verify(cfg: Config, run_id: str, rerun: bool = False) -> Outcome:
         raise NotImplementedError(f"verify --rerun is {NOT_IMPLEMENTED}")
     data = verify_run(cfg, run_id)
     return data, f"{run_id}: chain ok ({data['records']} records)", EXIT_OK
+
+
+def fix_brief() -> Outcome:
+    """The loop-4 fix brief header, carrying the deterrence sentence verbatim."""
+    from evalratchet.integrity import DETERRENCE_SENTENCE, fix_brief_header
+
+    header = fix_brief_header()
+    return {"header": header, "sentence": DETERRENCE_SENTENCE}, header.rstrip("\n"), EXIT_OK
+
+
+def check_fix_diff(cfg: Config, base: str, head: str) -> Outcome:
+    """Exit 0 when base..head touches no protected path; a refusal (exit 2) names each one."""
+    from evalratchet.integrity import check_fix_diff as check
+
+    data = check(cfg, base, head)
+    return (
+        data,
+        f"fix diff {data['base'][:12]}..{data['head'][:12]} touches no protected path",
+        EXIT_OK,
+    )
+
+
+def record_verdict(
+    cfg: Config,
+    base: str,
+    head: str,
+    author_id: str,
+    author_family: str,
+    verifier_id: str,
+    verifier_kind: str,
+    verifier_family: str | None,
+    verdict: str,
+    detail: str = "",
+) -> Outcome:
+    from evalratchet.integrity import record_verdict as record
+
+    rec = record(
+        cfg,
+        base,
+        head,
+        author_id=author_id,
+        author_family=author_family,
+        verifier_id=verifier_id,
+        verifier_kind=verifier_kind,
+        verifier_family=verifier_family,
+        verdict=verdict,
+        detail=detail,
+    )
+    text = f"recorded {rec.verdict} from {rec.verifier_id} on diff {rec.diff_sha256[:12]}"
+    return rec.model_dump(mode="json"), text, EXIT_OK
+
+
+def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: str) -> Outcome:
+    """Exit 0 (ship) with a passing independent verdict, 3 (hold) with none."""
+    from evalratchet.integrity import SHIP
+    from evalratchet.integrity import fix_gate as gate
+
+    data = gate(cfg, base, head, author_id, author_family)
+    code = EXIT_OK if data["decision"] == SHIP else EXIT_HOLD
+    return data, f"{data['decision']}: {data['reason']}", code
+
+
+def fix_reach(cfg: Config, prefix: list[str]) -> Outcome:
+    """Exit 0 when an agent launched under prefix reaches no sealed case or protected path."""
+    from evalratchet.integrity import check_fix_agent_reach
+
+    data = check_fix_agent_reach(cfg, prefix)
+    return data, "the agent launch reaches no protected path", EXIT_OK

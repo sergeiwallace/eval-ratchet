@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from evalratchet.records import EvalCase, GraderResult
+from evalratchet.sandbox import Protected
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,8 @@ class TrialWorkspace:
     commit: str
     home: Path
     case_dir: Path
+    # What the trial process must not reach; a sandboxed launch refuses to start without it.
+    protected: Protected | None = None
 
 
 @dataclass(frozen=True)

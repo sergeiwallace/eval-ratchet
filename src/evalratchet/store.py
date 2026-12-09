@@ -15,7 +15,14 @@ from pydantic import ValidationError
 
 from evalratchet import signing
 from evalratchet.errors import ChainBroken, Refusal
-from evalratchet.records import RoundRecord, SuiteRun, canonical_json, record_digest, sha256_text
+from evalratchet.records import (
+    RoundRecord,
+    SuiteRun,
+    VerifierVerdict,
+    canonical_json,
+    record_digest,
+    sha256_text,
+)
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
@@ -76,6 +83,29 @@ class Store:
 
     def log_path(self, run_id: str) -> Path:
         return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
+
+    def verdict_dir(self, diff_sha256: str) -> Path:
+        return self.root / "verdicts" / _safe(diff_sha256, "diff digest")
+
+    def write_verdict(self, verdict: VerifierVerdict) -> Path:
+        path = self.verdict_dir(verdict.diff_sha256) / f"{verdict.verdict_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(verdict.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return path
+
+    def read_verdicts(self, diff_sha256: str) -> list[VerifierVerdict]:
+        folder = self.verdict_dir(diff_sha256)
+        if not folder.is_dir():
+            return []
+        verdicts = []
+        for path in sorted(folder.glob("*.json")):
+            try:
+                verdicts.append(VerifierVerdict.model_validate_json(path.read_text("utf-8")))
+            except ValidationError as exc:
+                raise ChainBroken(f"verdict {path.name} does not load: {exc}") from exc
+        return [v for v in verdicts if v.diff_sha256 == diff_sha256]
 
     def write_suite_run(self, run: SuiteRun) -> Path:
         path = self.suite_run_path(run.run_id)

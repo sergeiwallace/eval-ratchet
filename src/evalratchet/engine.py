@@ -31,6 +31,7 @@ from evalratchet.errors import (
     SealRefused,
     describe,
 )
+from evalratchet.integrity import protected_targets
 from evalratchet.logging import bind_contextvars, get_logger, unbind_contextvars
 from evalratchet.protocols import Runner, RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import (
@@ -285,6 +286,7 @@ def _run_sealed(
             commit=commit,
             home=clone.home,
             case_dir=case.case_dir,
+            protected=protected_targets(cfg, case.case_dir),
         )
         with telemetry.trial_span(case.case_id, spec.trial, model):
             result = runner.run_trial(case.record, ws, spec)
@@ -412,6 +414,7 @@ def run_suite(
     }
 
     store = Store(cfg.records_dir())
+    store.signer()  # the key exists before the first trial, so its reach check covers it
     run_id = new_run_id(cfg.project.name, suite)
     started = datetime.now(UTC)
     run = SuiteRun(

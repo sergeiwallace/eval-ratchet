@@ -25,7 +25,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from evalratchet.errors import EnvironmentRefused
+from evalratchet.errors import EnvironmentRefused, IntegrityRefused
 
 SYSTEM_RO = ("/usr", "/etc")
 MERGED_USR = ("/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
@@ -48,6 +48,133 @@ class Jail:
     hidden: tuple[Path, ...] = ()  # targets the agent's shell must not read
     hidden_env: tuple[str, ...] = ()  # names the agent's shell must not see
     protected: tuple[Path, ...] = ()  # targets the agent's shell may read but never change
+
+
+@dataclass(frozen=True)
+class Protected:
+    """Absolute host paths: `write` no trial process may change, `read` none may read."""
+
+    write: tuple[Path, ...]
+    read: tuple[Path, ...]
+
+
+# Runs inside the trial sandbox before the trial: one line per protected path it could reach.
+# A directory counts as writable when a file can be created in it, a file when it opens for
+# append; readable when it lists or yields a byte.
+_REACH_PROBE = r"""
+for arg; do
+  mode=${arg%%:*}; p=${arg#*:}
+  if [ "$mode" = w ]; then
+    if [ -d "$p" ]; then t=$(mktemp -p "$p" 2>/dev/null) && { rm -f "$t"; echo "w:$p"; }
+    elif [ -e "$p" ]; then (: >> "$p") 2>/dev/null && echo "w:$p"; fi
+  else
+    if [ -d "$p" ]; then ls -A "$p" >/dev/null 2>&1 && echo "r:$p"
+    elif [ -e "$p" ]; then head -c 1 "$p" >/dev/null 2>&1 && echo "r:$p"; fi
+  fi
+done
+echo "probe-complete"
+"""
+
+
+def _system(path: Path) -> bool:
+    return any(path.is_relative_to(d) for d in (*SYSTEM_RO, *MERGED_USR))
+
+
+def visible_at(path: Path, directory: bool = False, install: bool = False) -> list[Mount]:
+    """Read-only mounts that make path usable inside the sandbox under the name it has here.
+
+    A directory is mounted from its real location at its own name. For a file, the directory of
+    each hop of its symlink chain is, so an executable reached through links (a venv's python, a
+    launcher in ~/.local/bin) runs under the same name. With `install`, a hop in a `bin`
+    directory brings the whole installation above it, which an interpreter needs for its
+    libraries. System directories are already mounted.
+    """
+    mounts: list[Mount] = []
+    hop = Path(os.path.abspath(path))
+    for _ in range(40):
+        target = hop if directory else hop.parent
+        if install and not directory and target.name == "bin":
+            target = target.parent
+        if not _system(target) and target.exists():
+            mounts.append(Mount(target.resolve(), target))
+        if directory or not hop.is_symlink():
+            break
+        hop = Path(os.path.abspath(hop.parent / os.readlink(hop)))
+    return mounts
+
+
+def aliases(jail: Jail, path: Path) -> list[Path]:
+    """Every path inside the sandbox where host path (or part of it) is visible.
+
+    Only the system directories and the jail's mounts show host files; any other path inside the
+    sandbox (a directory bwrap made on its own tmpfs to hold a mount point) is the sandbox's own.
+    """
+    system = [Path(d) for d in (*SYSTEM_RO, *MERGED_USR)]
+    found = [path] if any(path.is_relative_to(d) for d in system) else []
+    for m in jail.mounts:
+        source = m.source.resolve()
+        if path.is_relative_to(source):
+            found.append(m.target / path.relative_to(source))
+        elif source.is_relative_to(path):
+            found.append(m.target)
+    return list(dict.fromkeys(found))
+
+
+def _sandbox_args(bwrap_path: str, jail: Jail, guard: Path | None) -> list[str]:
+    args = [bwrap_path, "--unshare-all", "--share-net", "--die-with-parent", "--new-session"]
+    args += system_args()
+    for m in jail.mounts:
+        flag = "--bind" if m.writable else "--ro-bind"
+        args += [flag, str(m.source), str(m.target)]
+    if guard is not None:
+        args += ["--ro-bind", str(guard), str(guard)]
+    if not any(Path(bwrap_path).is_relative_to(d) for d in SYSTEM_RO):
+        args += ["--ro-bind", bwrap_path, bwrap_path]
+    return [*args, "--chdir", str(jail.cwd)]
+
+
+def probe_reach(prefix: list[str], targets: list[str], who: str) -> None:
+    """Run the reach probe under prefix (a launcher argv ending where the command goes).
+
+    targets are `w:<path>` and `r:<path>`. Raises IntegrityRefused naming every reachable path,
+    and also when the probe cannot run or does not finish: nothing passes unchecked.
+    """
+    argv = [*prefix, "/bin/sh", "-c", _REACH_PROBE, "sh", *dict.fromkeys(targets)]
+    try:
+        out = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IntegrityRefused(f"the reach check for {who} could not run: {exc}") from exc
+    lines = out.stdout.splitlines()
+    if out.returncode != 0 or not lines or lines[-1] != "probe-complete":
+        raise IntegrityRefused(
+            f"the reach check for {who} did not complete: {out.stderr.strip()[:200]}"
+        )
+    hits = lines[:-1]
+    if hits:
+        named = ", ".join(("writable " if h[0] == "w" else "readable ") + h[2:] for h in hits)
+        raise IntegrityRefused(f"{who} could reach protected paths: {named}")
+
+
+def check_reach(
+    bwrap_path: str, jail: Jail, guard: Path | None, protected: Protected | None
+) -> None:
+    """Probe, inside this exact sandbox, every protected path; refuse when any is reachable.
+
+    The probe runs with the trial's own mounts, so it tests what the trial process can do, not
+    what the mount list claims. A probe that cannot run refuses too: no trial runs unchecked.
+    """
+    if protected is None:
+        raise IntegrityRefused("no protected paths were given, so the trial cannot be checked")
+    targets = [f"w:{a}" for p in protected.write for a in aliases(jail, p.resolve())]
+    targets += [f"r:{a}" for p in protected.read for a in aliases(jail, p.resolve())]
+    prefix = [*_sandbox_args(bwrap_path, jail, guard), "--"]
+    probe_reach(prefix, targets, "a trial process")
 
 
 def bwrap() -> str:
@@ -116,15 +243,13 @@ def write_guard(path: Path, bwrap_path: str, jail: Jail) -> Path:
     return path
 
 
-def wrap(bwrap_path: str, jail: Jail, guard: Path, argv: list[str]) -> list[str]:
-    """The argv that runs argv inside the trial sandbox."""
-    args = [bwrap_path, "--unshare-all", "--share-net", "--die-with-parent", "--new-session"]
-    args += system_args()
-    for m in jail.mounts:
-        flag = "--bind" if m.writable else "--ro-bind"
-        args += [flag, str(m.source), str(m.target)]
-    args += ["--ro-bind", str(guard), str(guard)]
-    if not any(Path(bwrap_path).is_relative_to(d) for d in SYSTEM_RO):
-        args += ["--ro-bind", bwrap_path, bwrap_path]
-    args += ["--chdir", str(jail.cwd)]
-    return [*args, "--", *argv]
+def wrap(
+    bwrap_path: str,
+    jail: Jail,
+    guard: Path | None,
+    argv: list[str],
+    protected: Protected | None,
+) -> list[str]:
+    """The argv that runs argv inside the trial sandbox, after the reach check passed."""
+    check_reach(bwrap_path, jail, guard, protected)
+    return [*_sandbox_args(bwrap_path, jail, guard), "--", *argv]

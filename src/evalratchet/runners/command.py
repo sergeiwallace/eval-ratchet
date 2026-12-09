@@ -1,4 +1,9 @@
-"""The built-in `command` runner: one subprocess per trial in the sealed clone."""
+"""The built-in `command` runner: one subprocess per trial in the sealed clone.
+
+The process runs inside the trial sandbox (`evalratchet.sandbox`): the clone and the trial `HOME`
+read-write, the system directories, the directories holding its executable and `requires`
+executables and any `ro_paths` read-only, and nothing else of the host's files.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +17,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evalratchet import __version__
+from evalratchet import __version__, sandbox
+from evalratchet.config import home_path
 from evalratchet.protocols import RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import EvalCase
 
@@ -23,6 +29,7 @@ class CommandSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_s: float = Field(default=120, gt=0)
+    ro_paths: list[str] = Field(default_factory=list)  # extra read-only mounts for the process
 
 
 def trial_env(names: tuple[str, ...], home: Path) -> dict[str, str]:
@@ -80,6 +87,25 @@ def run_process(
             stdin.close()
 
 
+def jail(settings: CommandSettings, workspace: TrialWorkspace, cwd: Path, names: list[str],
+         path: str | None) -> sandbox.Jail:  # fmt: skip
+    """The trial sandbox: the clone and HOME writable, executables and ro_paths read-only."""
+    ro: list[sandbox.Mount] = []
+    for name in names:
+        found = shutil.which(name, path=path)
+        if found is not None:
+            ro += sandbox.visible_at(Path(found))
+    for raw in settings.ro_paths:
+        extra = home_path(raw)
+        ro += sandbox.visible_at(extra, directory=extra.is_dir())
+    mounts = (
+        sandbox.Mount(workspace.path, workspace.path, writable=True),
+        sandbox.Mount(workspace.home, workspace.home, writable=True),
+        *dict.fromkeys(ro),
+    )
+    return sandbox.Jail(mounts=mounts, cwd=cwd)
+
+
 class CommandRunner:
     name = "command"
 
@@ -117,8 +143,27 @@ class CommandRunner:
                 ended_at=datetime.now(UTC),
                 refusal=reason,
             )
+        argv = trial_argv(case)
+        bare = "/" not in argv[0]
+        startable = shutil.which(argv[0], path=env.get("PATH")) if bare else (cwd / argv[0])
+        if startable is None or not Path(startable).exists():
+            text = f"evalratchet: could not start {argv[0]!r}: No such file or directory\n"
+            stderr_path.write_text(text, encoding="utf-8")
+            stdout_path.write_text("", encoding="utf-8")
+            return TrialResult(
+                exit_state="error",
+                exit_code=None,
+                stdout_path=stdout_path,
+                stderr_path=stderr_path,
+                transcript_path=None,
+                started_at=started,
+                ended_at=datetime.now(UTC),
+            )
+        names = [argv[0], *required] if bare else list(required)
+        box = jail(self.settings, workspace, cwd, names, env.get("PATH"))
+        bwrap_path = sandbox.bwrap()
         state, code, pid = run_process(
-            trial_argv(case),
+            sandbox.wrap(bwrap_path, box, None, argv, workspace.protected),
             cwd,
             env,
             stdout_path,

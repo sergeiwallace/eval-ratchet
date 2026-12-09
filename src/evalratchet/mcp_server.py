@@ -100,6 +100,69 @@ def build_server(config: Path | None = None) -> MCPServer:
     def verify(run_id: str) -> CallToolResult:
         return _result(lambda: commands.verify(load(), run_id))
 
+    @server.tool(description="The loop-4 fix brief header, with the deterrence sentence verbatim.")
+    def fix_brief() -> CallToolResult:
+        return _result(commands.fix_brief)
+
+    @server.tool(
+        description=(
+            "Check a loop-4 fix diff base..head: an error naming each path when it edits a "
+            "case, grader, fixture, anchor, sealed case or the config."
+        )
+    )
+    def check_fix_diff(base: str, head: str) -> CallToolResult:
+        return _result(lambda: commands.check_fix_diff(load(), base, head))
+
+    @server.tool(
+        description=(
+            "Record a second verifier's verdict (pass or fail) on the fix diff base..head. "
+            "verifier_kind is human or agent; an agent names its model family."
+        )
+    )
+    def record_fix_verdict(
+        base: str,
+        head: str,
+        author_id: str,
+        author_family: str,
+        verifier_id: str,
+        verifier_kind: str,
+        verdict: str,
+        verifier_family: str | None = None,
+        detail: str = "",
+    ) -> CallToolResult:
+        return _result(
+            lambda: commands.record_verdict(
+                load(),
+                base,
+                head,
+                author_id,
+                author_family,
+                verifier_id,
+                verifier_kind,
+                verifier_family,
+                verdict,
+                detail,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "Probe what an analysis or fix agent started under the launcher argv prefix could "
+            "reach; an error names each sealed case or protected path it could read or write."
+        )
+    )
+    def check_agent_reach(prefix: list[str]) -> CallToolResult:
+        return _result(lambda: commands.fix_reach(load(), prefix))
+
+    @server.tool(
+        description=(
+            "Whether a loop-4 fix may ship: decision ship with a passing verdict from a verifier "
+            "that is not the author and not of the author's model family, hold with none."
+        )
+    )
+    def fix_gate(base: str, head: str, author_id: str, author_family: str) -> CallToolResult:
+        return _result(lambda: commands.fix_gate(load(), base, head, author_id, author_family))
+
     return server
 
 

@@ -382,6 +382,29 @@ class JudgeCalibration(Record):
     measured_at: datetime
 
 
+class VerifierVerdict(Record):
+    """A second verifier's verdict on a loop-4 fix diff, bound to the diff by its digest."""
+
+    verdict_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    diff_sha256: Sha256
+    base_commit: str
+    head_commit: str
+    author_id: str = Field(min_length=1)
+    author_family: str = Field(min_length=1)
+    verifier_id: str = Field(min_length=1)
+    verifier_kind: Literal["human", "agent"]
+    verifier_family: str | None = None
+    verdict: Literal["pass", "fail"]
+    detail: str = Field(default="", max_length=DETAIL_MAX)
+    recorded_at: datetime
+
+    @model_validator(mode="after")
+    def _agent_has_family(self) -> VerifierVerdict:
+        if self.verifier_kind == "agent" and not self.verifier_family:
+            raise ValueError("an agent verifier must name its model family")
+        return self
+
+
 RECORDS: dict[str, type[Record]] = {
     "eval_case": EvalCase,
     "suite_run": SuiteRun,
@@ -390,6 +413,7 @@ RECORDS: dict[str, type[Record]] = {
     "waiver_record": WaiverRecord,
     "budget_ledger": BudgetLedger,
     "judge_calibration": JudgeCalibration,
+    "verifier_verdict": VerifierVerdict,
 }
 
 

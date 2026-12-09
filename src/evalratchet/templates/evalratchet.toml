@@ -53,6 +53,11 @@ authorities = []                       # [{ id = "...", kind = "human" }]
 [gate]
 blocking = false
 
+[integrity]
+protected_paths = []                   # extra paths a fix diff or trial must not change; the
+                                       # config, cases_dir, seal.exclude_paths, graders and
+                                       # records_dir are protected without being listed
+
 [logging]
 format = "json"                        # json | console
 level = "info"
