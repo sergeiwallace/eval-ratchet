@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Added `evalratchet run --draft` (and `draft` on the MCP `run_suite` tool), which runs cases
+  admission has not admitted. A draft makes the case-shape checks `admit` makes and runs under the
+  same seal, sandbox, reach check and ledger as a scored run, with no negative control. Its
+  SuiteRun and every RoundRecord carry `draft = true`, covered by each record's digest and
+  signature. `compare` refuses a draft run in either arm with exit 2 and writes nothing, `latest`
+  never selects one, `verify --rerun`, `mark-useful`, `review-revert` and `calibrate --run` refuse
+  it with exit 2, and `rounds` does not count it. A run without `--draft` still refuses an
+  unadmitted case.
+- Added advisory suites: `advisory = true` on a `[[suites]]` entry allows cases with no blocking
+  grader. A trial's outcome there counts every grader result, admission included, and its runs
+  and records carry `advisory = true`. `compare` returns the new verdict `advisory` (exit 0,
+  never promotable) with no confirmation, ablation, negative control or state change, also when
+  the config key or a SuiteRun flag was cleared later. Config load refuses an advisory suite that
+  is blocking, has a negative control or is another suite's negative control, and `verify
+  --rerun` and `mark-useful` refuse an advisory comparison. Outside an advisory suite a case
+  with no blocking deterministic grader is still refused.
+- The contract and the template cases now say that a placeholder task-validity reviewer is a
+  false admission; the template cases' reviewer is one, so re-admit them with a real reviewer.
+
 - Graders now read a trusted copy of the protected paths. After a trial's processes exit and
   before any grader that reads the clone runs, the engine restores every `[integrity]
   protected_paths` entry in a trial's clone of the config's repository from the run's sealed

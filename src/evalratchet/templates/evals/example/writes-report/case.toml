@@ -19,6 +19,11 @@ spec = { target = "file", path = "out/report.txt", pattern = "^status: ok$" }
 type = "command"
 spec = { argv = ["test", "-s", "out/report.txt"] }
 
+# Written by `evalratchet admit`, never by hand. The reviewer below is a placeholder: a
+# placeholder reviewer is a false admission, because no one checked the task for unstated
+# requirements. Re-admit with a real reviewer (`evalratchet admit <case dir> --reviewer ID
+# --reviewer-kind human`) before you trust a round on this case. To try a new case before it is
+# reviewed, use `evalratchet run --draft`, whose runs nothing compares.
 [validation]
 reference_passes = true
 null_fails = true

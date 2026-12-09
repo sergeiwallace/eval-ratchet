@@ -15,6 +15,9 @@ kind = "regression"                    # regression | capability
 trials = 3                             # k per case for a development round
 runner = "command"
 split = "development"                  # development | sealed
+advisory = false                       # true: cases need no blocking grader; the suite is
+                                       # reported and its compare verdict is `advisory`, never
+                                       # keep, revert or promotable
 
 [runners.command]
 timeout_s = 60
