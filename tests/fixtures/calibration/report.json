@@ -1,0 +1,66 @@
+{
+  "blocking": {
+    "allowed": false,
+    "refusals": [
+      "[judges] policy_ref is empty: no blocking policy is approved",
+      "[judges] label_set is empty: there is no current label set"
+    ]
+  },
+  "calibration": {
+    "anchor_pass": true,
+    "anchor_set_version": "sha256:3d3b3c79db107c6bff9a5d3637847b16f3d94e168228f80df3b6d87968b54bbe",
+    "blocking_policy_ref": null,
+    "confidence_bounds": {
+      "confidence": 0.95,
+      "negatives": 8,
+      "positives": 8,
+      "retest_pairs": 4,
+      "reviewer_pairs": 8,
+      "tnr_lower_bound": 0.5293205913988683,
+      "tpr_lower_bound": 0.40031061080916697
+    },
+    "fn": 2,
+    "fp": 1,
+    "gwet_ac1": 0.6264591439688716,
+    "judge_id": "judge-0123456789abcdef",
+    "label_set_sha256": "ec9b66c38fb524cdb6c450cb66ea18f83b4e388655179a0898c405598b3fea5f",
+    "measured_at": "<measured_at>",
+    "reviewer_ceiling_ac1": 0.7538461538461538,
+    "sample_size": 16,
+    "schema_version": 1,
+    "test_retest_ac1": 0.5294117647058824,
+    "tn": 7,
+    "tnr": 0.875,
+    "tp": 6,
+    "tpr": 0.75
+  },
+  "counts": {
+    "excluded": {
+      "no judge verdict": 1,
+      "sampled negative the judge did not pass": 1
+    },
+    "indeterminate": 1,
+    "labels": 33,
+    "scored": 16,
+    "units": 19
+  },
+  "false_revert": {
+    "confidence": 0.95,
+    "overturned": 0,
+    "rate": null,
+    "rate_upper_bound": null,
+    "reverts": 0,
+    "reviewed": 0,
+    "sample_size": 0,
+    "upheld": 0
+  },
+  "proposed_floors": {
+    "confidence": 0.95,
+    "negatives": 8,
+    "positives": 8,
+    "sample_size": 16,
+    "status": "a proposal sized by this evidence; no judge blocks until [judges] policy_ref names an approved policy and the judge meets its floors",
+    "tnr_floor": 0.5293205913988683,
+    "tpr_floor": 0.40031061080916697
+  }
+}

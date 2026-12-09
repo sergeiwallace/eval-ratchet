@@ -374,7 +374,7 @@ def resolve_judge(cfg: Config, judge: str) -> str:
     return judge
 
 
-def calibrate(
+def calibrate_judge(
     cfg: Config,
     judge: str,
     labels: Path | None = None,
@@ -451,9 +451,10 @@ def report_text(data: dict[str, Any]) -> str:
         f"  anchor items: {anchors} ({cal['anchor_set_version'][:19]})",
         f"  false-revert rate: {revert['overturned']} overturned of {revert['reviewed']} "
         f"reviewed reverts ({_num(revert['rate'])}), sample size {revert['sample_size']}",
-        f"  proposed floors, {floors['status']}: sample size {floors['sample_size']}, "
-        f"{floors['positives']} positives, {floors['negatives']} negatives, TPR floor "
-        f"{_num(floors['tpr_floor'])}, TNR floor {_num(floors['tnr_floor'])} at {pct}",
+        f"  proposed floors: sample size {floors['sample_size']}, {floors['positives']} "
+        f"positives, {floors['negatives']} negatives, TPR floor {_num(floors['tpr_floor'])}, "
+        f"TNR floor {_num(floors['tnr_floor'])} at {pct}",
+        f"    {floors['status']}",
         "  blocking: " + ("allowed" if blocking["allowed"] else "refused"),
     ]
     lines += [f"    - {why}" for why in blocking["refusals"]]

@@ -32,7 +32,7 @@ _API = {
     "fix_gate": "evalratchet.integrity",
     "judge_id": "evalratchet.judges",
     "load_label_set": "evalratchet.calibrate",
-    "calibrate": "evalratchet.calibrate",
+    "calibrate_judge": "evalratchet.calibrate",
     "review_revert": "evalratchet.rounds",
 }
 

@@ -327,10 +327,9 @@ def calibrate(
     run_ids: list[str] | None = None,
 ) -> Outcome:
     """Score a judge on a label set and record its JudgeCalibration (design T-3.2)."""
-    from evalratchet.calibrate import calibrate as run_calibration
-    from evalratchet.calibrate import report_text
+    from evalratchet.calibrate import calibrate_judge, report_text
 
-    data = run_calibration(cfg, judge, labels, verdicts, run_ids or ())
+    data = calibrate_judge(cfg, judge, labels, verdicts, run_ids or ())
     return data, report_text(data), EXIT_OK
 
 
