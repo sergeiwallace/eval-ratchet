@@ -33,6 +33,7 @@ SYSTEM_RO = ("/usr", "/etc")
 MERGED_USR = ("/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
 RESOLVER = Path("/etc/resolv.conf")
 GUARD_NAME = "s"  # trial-visible names stay neutral (vocabulary blinding)
+PROBE_TIMEOUT_S = 30.0
 _probed: dict[str, str] = {}
 
 
@@ -237,12 +238,17 @@ def bwrap() -> str:
         ]  # fmt: skip
         inner = [path, "--dev-bind", "/", "/", "--unshare-net", "--unshare-pid"]
         inner += ["--proc", "/proc", "--", "/bin/sh", "-c", "exit 0"]
-        probe = subprocess.run(
-            [path, "--unshare-all", *system_args(), *visible, "--", *inner],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        try:
+            probe = subprocess.run(
+                [path, "--unshare-all", *system_args(), *visible, "--", *inner],
+                capture_output=True,
+                text=True,
+                timeout=PROBE_TIMEOUT_S,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise EnvironmentRefused(
+                f"the bubblewrap namespace probe did not finish on this host: {exc}"
+            ) from exc
         if probe.returncode != 0:
             raise EnvironmentRefused(
                 "bubblewrap cannot create the trial sandbox and its nested shell sandbox here: "

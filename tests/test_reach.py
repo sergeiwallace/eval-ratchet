@@ -163,6 +163,23 @@ def test_given_a_host_without_bubblewrap_when_a_command_round_starts_then_it_is_
     assert no_records(tmp_path)
 
 
+def test_given_a_bubblewrap_probe_that_does_not_finish_when_a_round_starts_then_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "bwrap").write_text("#!/bin/sh\nsleep 5\n")
+    (bindir / "bwrap").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setattr(sandbox, "_probed", {})
+    monkeypatch.setattr(sandbox, "PROBE_TIMEOUT_S", 0.5)
+    cfg = project(tmp_path)
+    code, data = run(cfg)
+    assert code == 2
+    assert "did not finish" in data["error"]
+    assert no_records(tmp_path)
+
+
 def sealed_project(tmp_path: Path) -> tuple[Path, Path]:
     cases = tmp_path / "p" / "evals"
     sealed = '[[suites]]\nname = "hidden"\ntrials = 1\nsplit = "sealed"\n'
