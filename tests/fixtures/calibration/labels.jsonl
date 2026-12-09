@@ -1,0 +1,33 @@
+{"item_sha256": "f55ff16f66f43360266b95db6f8fec01d76031054306ae4a4b380598f6cfd114", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "anchor", "verdict": "fail"}
+{"item_sha256": "2c3a4249d77070058649dbd822dcaf7957586fce428cfb2ca88b94741eda8b07", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "anchor", "verdict": "pass"}
+{"item_sha256": "f46dd28a5499d8efef0b8fb8ee1ec1c5a5e407c9381741d576ba8deb4f59ec3f", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "anchor", "verdict": "fail"}
+{"item_sha256": "4539e4b4889079c2a00afeae0bfc1439840ef2379a1fb81c8ba27361ad476d6b", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "anchor", "verdict": "pass"}
+{"item_sha256": "2352da7280f1decc3acf1ba84eb945c9fc2b7b541094e1d0992dbffd1b6664cc", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "9250b9912ee91d6b46e23299459ecd6eb8154451d62558a3a0a708a77926ad04", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "de2d91dc0a2580414e9a70f7dfc76af727b69cac0838f2cbe0a88d12642efcbf", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "1b2501a20fe1bcd82b48c8db1e0f9dd2da9de58d6b618fa04a81c51c3a86cea2", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "e6670506c75ce37bd5321e28454d69024c547fa4f435368d758cb55f900a75e1", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "c2d6ae581bd7abe7c84817a8aa3d42498a51cfe7c3319c355efd6793f61b3b29", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "a2e311a40a4871818b07957c4a88b8843906b51802bfee4b2a075d96b913b8ed", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "ba7e7eb1ae6a87992c7bbc82796af7214f21576aeb4e4088053980a8ece0f4bc", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "50e5b8f227281b3210945e0eb9b57da118c0d4c179179a319a6466349ba502cd", "labeller_id": "reviewer-1", "pair_id": "pair-f64551fcd6f07823cb87971cfb914464", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "52022c2b354dbdd00939b3a73ed0b5863c96bd27929fed3f89835b067005c467", "labeller_id": "reviewer-1", "pair_id": "pair-f64551fcd6f07823cb87971cfb914464", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "4bb631f90ce24e91a0603acedf128e5f22b4a78ae699eaebc5df80e1feb8a07a", "labeller_id": "reviewer-1", "pair_id": "pair-3946ca64ff78d93ca61090a437cbb6b3", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "1df1897be72bcd2af5700255a6d197df7088eb1fc56ac1d47e1a8bc2f321c131", "labeller_id": "reviewer-1", "pair_id": "pair-3946ca64ff78d93ca61090a437cbb6b3", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "sampled-negative", "verdict": "pass"}
+{"item_sha256": "0480a93d2e9b094b89e08e01976089ac18193af802c66b631cc8d2dc1bae8c88", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "sampled-negative", "verdict": "pass"}
+{"item_sha256": "8721d664ef60096aa559e1aa6c72caf1facf5ce08b03aa6921ed9af5645d5466", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "sampled-negative", "verdict": "fail"}
+{"item_sha256": "88450b082ec4df2fdccd3a626c6e489b31ef8cbf151bd543acf6e8890ffa1f49", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "sampled-negative", "verdict": "pass"}
+{"item_sha256": "bb82030dbc2bcaba32a90bf2e207a84a856fc5f033b77c480836ab6f77f40f19", "labeller_id": "reviewer-1", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "2352da7280f1decc3acf1ba84eb945c9fc2b7b541094e1d0992dbffd1b6664cc", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "9250b9912ee91d6b46e23299459ecd6eb8154451d62558a3a0a708a77926ad04", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "de2d91dc0a2580414e9a70f7dfc76af727b69cac0838f2cbe0a88d12642efcbf", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "1b2501a20fe1bcd82b48c8db1e0f9dd2da9de58d6b618fa04a81c51c3a86cea2", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "e6670506c75ce37bd5321e28454d69024c547fa4f435368d758cb55f900a75e1", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "human-outcome", "verdict": "pass"}
+{"item_sha256": "f55ff16f66f43360266b95db6f8fec01d76031054306ae4a4b380598f6cfd114", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "anchor", "verdict": "fail"}
+{"item_sha256": "2c3a4249d77070058649dbd822dcaf7957586fce428cfb2ca88b94741eda8b07", "labeller_id": "reviewer-2", "schema_version": 1, "source_kind": "anchor", "verdict": "pass"}
+{"item_sha256": "50e5b8f227281b3210945e0eb9b57da118c0d4c179179a319a6466349ba502cd", "labeller_id": "reviewer-2", "pair_id": "pair-f64551fcd6f07823cb87971cfb914464", "schema_version": 1, "source_kind": "human-outcome", "verdict": "fail"}
+{"item_sha256": "f55ff16f66f43360266b95db6f8fec01d76031054306ae4a4b380598f6cfd114", "labeller_id": "reviewer-1", "relabel": true, "schema_version": 1, "source_kind": "anchor", "verdict": "fail"}
+{"item_sha256": "2c3a4249d77070058649dbd822dcaf7957586fce428cfb2ca88b94741eda8b07", "labeller_id": "reviewer-1", "relabel": true, "schema_version": 1, "source_kind": "anchor", "verdict": "pass"}
+{"item_sha256": "f46dd28a5499d8efef0b8fb8ee1ec1c5a5e407c9381741d576ba8deb4f59ec3f", "labeller_id": "reviewer-1", "relabel": true, "schema_version": 1, "source_kind": "anchor", "verdict": "pass"}
+{"item_sha256": "4539e4b4889079c2a00afeae0bfc1439840ef2379a1fb81c8ba27361ad476d6b", "labeller_id": "reviewer-1", "relabel": true, "schema_version": 1, "source_kind": "anchor", "verdict": "pass"}
