@@ -86,11 +86,15 @@ A ten-case `command` suite over that repository, one trial per case, all ten on 
 | Fresh clone per trial | LOOK (52 to 55) | 562.7 s | 58.4 s | 57.1 s |
 | Template and copies | LOOK (47 to 50) | 169.2 s | 51.9 s | 12.0 s |
 | Template and copies, parallel checkout | HOLD (63 to 69) | 293.9 s | 121.3 s | 20.4 s |
+| The same, one store per run, review fixes in | LOOK then HOLD (48 to 58) | 197.6 s | 109.1 s | 4.0 s |
 
 Preparation here is the time between one trial's command ending and the next one's starting, so
 it also holds the admission command (0.4 to 9 s on that host) and grading; each case's own
 command took 0.23 to 0.26 s at the median. The first trial pays for the template, every later
-one only for its copy.
+one only for its copy. The last row ran after each run got its own store and every copy gained
+its git-dir and inode checks; a single run still seals one template, so its cost is unchanged by
+the per-run store. Four of the ten cases fail in every row for a reason in the suite, not the
+engine (the sandbox's Python is older than the cases need).
 
 ## What is adopted and what is built
 
