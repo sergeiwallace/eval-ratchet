@@ -78,7 +78,7 @@ inflections; the substring match it replaced refused ordinary words such as `lat
 a project that wants it lists it.
 
 Confirmation uses a preregistered fixed-N plan: the cases, trials per arm and maximum attempts
-are recorded when a comparison first holds, every launched attempt counts, and each one-sided
+are recorded when a pair of arms first holds, every launched attempt counts, and each one-sided
 bound is tested at `1 - (1 - confidence) / (2m)`, so the chance that a case with no real change
 is confirmed in any of the `m` attempts stays within `1 - confidence`. A case clears only after
 all `m` attempts complete. Before this, `compare --confirm` read the newest completed attempt,
@@ -92,13 +92,24 @@ front. The bound is per case; across several suspected cases it is not adjusted.
 was launched and did not complete still uses its place in the plan, because stopping an attempt
 early is itself a way to look at the data.
 
+The plan and its attempts are keyed by the arms, not the run ids: a hash of the suite, split,
+case set, normalized comparability key and each arm's value in the candidate dimension. Keyed by
+run id, the cap could be reset by running the same candidate again under a new id. Each planned
+case also stays suspected in every later comparison of those arms, since otherwise a rerun whose
+discovery round happened to pass would drop the case without any confirmation.
+
 A keep whose ablation finds a dead clause gets its own verdict, `keep-provisional`, so a consumer
 reading only the verdict or the exit code (3) never sees a keep. A flag on `keep` was the
 alternative considered.
-It becomes final when the reduced candidate, named by `[ablation] reduced`, runs as a candidate
-round with its negative control and keeps against the same baseline. The reduced candidate is
-one config value like the clauses' `without`, since the dead clauses are known only after the
-ablation has run.
+The keep also stays provisional until every clause has a leave-one-out result, because a clause
+with no result could still be dead. It becomes final when the reduced candidate, named by
+`[ablation] reduced`, runs as a candidate round with its negative control and keeps against the
+same baseline. The reduced candidate is one config value like the clauses' `without`, since the
+dead clauses are known only after the ablation has run. The value is pinned to the arms when its
+run first starts, so it cannot be swapped for another after a result is seen. evalratchet cannot
+check that the value really is the candidate without the dead clauses, only that it differs from
+the candidate in the candidate dimension alone. A reduced candidate that confirms a regression
+marks the dead clauses refuted, since the candidate turns out to need them.
 
 ## Trust boundaries
 

@@ -11,9 +11,21 @@
   family-wise confidence per case over every allowed attempt, each one-sided bound tested at
   `1 - (1 - confidence) / (2m)` (meaning change: at one attempt a bound is now at 0.975 for
   `confidence = 0.95`). A case is cleared only once every allowed attempt completed.
-- Provisional keep: verdict `keep-provisional` (exit 3, never promotable) for a keep whose
-  ablation found a dead clause, final once `[ablation] reduced` keeps against the same baseline
-  and negative control; Comparison gains `reduction`, SuiteRun gains `reduction_of` (additive).
+- The confirmation plan, its attempts, the ablation runs and the reduction belong to the arms
+  key (Comparison and ConfirmationPlan `arms_key`, SuiteRun `arms_key`), not to the run ids: a
+  rerun of either arm on the same value meets the same plan and cap, and every planned case
+  stays suspected until it settles. The plan lives in `plans/<arms_key>.json` and lists
+  `regression_case_ids` and `improvement_case_ids`. `compare --confirm` past the cap exits 2
+  before the negative control runs, with no file written.
+- Provisional keep: verdict `keep-provisional` (exit 3, never promotable) while any ablation
+  clause has no result, and for a keep whose ablation found a dead clause until `[ablation]
+  reduced` keeps against the same baseline and negative control. The reduced candidate is pinned
+  in `reductions/<arms_key>.json` when it first runs; a later different value, or one equal to
+  the candidate, is refused. A reduced candidate that confirms a regression sets the dead
+  clauses' `refuted_by`. Comparison gains `reduction`, SuiteRun gains `reduction_of`.
+- Comparison `arms_key`, `confirmation_plan`, `confirmation_attempts` and `reduction` are
+  required: a comparison an older evalratchet wrote is refused, not loaded (breaking, before
+  1.0). AblationEntry gains the required `refuted_by`.
 - A negative control's comparison is no longer ablated.
 
 - Contract version 1: config schema, case format, runner and grader protocols, records and CLI
