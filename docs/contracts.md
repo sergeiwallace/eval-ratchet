@@ -120,6 +120,26 @@ validated_at = "2026-12-09T00:00:00Z"
 A case directory may also hold `reference/` (the reference solution), `null/` and
 `adversarial/<id>/`, which admission applies to the workspace in turn.
 
+A case may carry an optional `[command]` table, read by the `command` runner:
+
+```toml
+[command]
+argv = ["bash", ".claude/hooks/some-guard.sh"]   # required when the table is present
+stdin_file = "payload.json"            # optional; relative to the case directory, fed to stdin
+cwd = "."                              # optional; relative to the clone root (the default)
+env = ["SOME_NAME"]                    # optional; environment variable NAMES passed through
+```
+
+Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
+fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`.
+
+`workspace` may also be `{ repo = "@self", commit = "@candidate" }`. `@self` is the repository
+containing `evalratchet.toml`; `@candidate` is the commit passed with `evalratchet run --commit
+<sha>` (default: `HEAD` of that repository). The resolved SHA is recorded in the comparability key
+as `harness_commit`, so `--commit` is the natural `candidate_dimension` for comparing two commits
+of the same repository. The trial still gets a fresh single-commit clone of that SHA with
+`seal.exclude_paths` removed.
+
 ## 3. Runner protocol
 
 A runner executes one trial of one case inside a sealed workspace the engine prepared. It is a
@@ -248,7 +268,7 @@ evalratchet validate [--config PATH]        check config and every case
 evalratchet admit CASE_DIR [--reviewer ...] run admission (reference, null, adversarial) and
                                             write the validation table
 evalratchet run --suite NAME [--arm baseline|candidate] [--candidate-dimension FIELD]
-                [--trials K] [--case ID ...] [--artifact-digest SHA]
+                [--trials K] [--case ID ...] [--artifact-digest SHA] [--commit SHA]
 evalratchet report RUN_ID [--summary] [--json]
 evalratchet compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--confirm] [--json]
 evalratchet verify RUN_ID [--rerun]
