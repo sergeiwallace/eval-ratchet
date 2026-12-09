@@ -3,6 +3,7 @@ like any other, and a leave-one-out ablation after a keep that names dead clause
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from tests.runs import Project, compare, compare_project, fixture_run
@@ -130,3 +131,25 @@ def test_given_fewer_than_two_clauses_or_a_held_verdict_when_compared_then_no_ab
     fixture_run(store, "base", {"a": "ppp"})
     fixture_run(store, "cand", {"a": "ppf"}, arm="candidate", minute=5)
     assert compare(cfg, "base", "cand")[1]["ablation"] is None
+
+
+def test_given_ablation_clauses_and_a_negative_control_when_a_keep_is_confirmed_then_only_the_candidate_suite_is_ablated(
+    tmp_path: Path,
+) -> None:
+    p = control_project(tmp_path)
+    p.run("baseline", p.base, suite="ctl", trials=2)
+    base = p.run("baseline", p.base)
+    cand = p.run("candidate", p.commit("exit 0\n# reworded\n"))
+    clauses = (
+        f'\n[ablation]\nclauses = [{{ id = "one", without = "{p.base}" }}, '
+        f'{{ id = "two", without = "{p.base}" }}]\n'
+    )
+    with p.cfg.open("a", encoding="utf-8") as fh:
+        fh.write(clauses)
+
+    compare(p.cfg, base, cand, "--confirm")
+    runs = [p.store.read_suite_run(r) for r in p.store.run_ids()]
+    assert {r.suite for r in runs if r.purpose == "ablation"} == {"s"}
+    control_cid = compare(p.cfg, base, cand)[1]["negative_control"]["comparison_id"]
+    control = json.loads(p.store.comparison_path(control_cid).read_text(encoding="utf-8"))
+    assert control["ablation"] is None

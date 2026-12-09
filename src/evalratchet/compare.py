@@ -828,14 +828,15 @@ def ablation(cfg: Config, store: Store, cmp: Comparison, cand: Arm, confirm: boo
     It applies when the verdict keeps a candidate round and `[ablation] clauses` declares two
     or more clauses; one run per clause, at the candidate's trial count, so the clause count
     caps it. A clause whose removal changes no case's verdict (every trial passing, or not) is
-    dead. Runs launch only with `confirm`; a clause without a run stays unmeasured.
+    dead. Runs launch only with `confirm`; a clause without a run stays unmeasured. A negative
+    control's comparison is not ablated: the clauses belong to the candidate suite.
     """
     clauses = cfg.ablation.clauses
     if cmp.verdict not in ("keep", "keep-with-waiver") or len(clauses) < 2:
         return cmp
     if cmp.candidate_dimension == "plugin_arm":
         return cmp
-    if cand.run.purpose != "round":
+    if cand.run.purpose != "round" or is_negative_control(store, cand.run):
         return cmp
     cid = cmp.comparison_id or ""
     dim = cand.run.candidate_dimension or ""
@@ -874,6 +875,11 @@ def ablation(cfg: Config, store: Store, cmp: Comparison, cand: Arm, confirm: boo
             )
         )
     return cmp.model_copy(update={"ablation": entries, "refusals": refusals})
+
+
+def is_negative_control(store: Store, run: SuiteRun) -> bool:
+    """Whether a stored candidate round names this run as its negative control."""
+    return any(r.negative_control_run_id == run.run_id for r in stored_runs(store))
 
 
 def _ablate(cfg: Config, cid: str, cand: Arm, dim: str, clause_id: str, without: str) -> str:
