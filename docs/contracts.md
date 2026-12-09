@@ -10,7 +10,10 @@ Contract version: `1`.
 ## 1. Config: `evalratchet.toml`
 
 One TOML file at the consuming repository's root (or passed with `--config`). It is read at call
-time on every command, never cached across commands. Unknown keys are an error.
+time on every command, never cached across commands. Unknown keys are an error. Every path
+setting (`records_dir`, `cases_dir`, `seal.scratch_root`, the first word of `admission.command`,
+and the runners' `executable`, `credential_paths`, `ro_paths` and `model_cost_config`) expands a
+leading `~`, `$HOME` or `${HOME}`; no other variable is expanded.
 
 ```toml
 schema_version = 1

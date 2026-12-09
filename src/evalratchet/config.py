@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
 
 from evalratchet.errors import ConfigError, describe
 
 CONFIG_NAME = "evalratchet.toml"
+_HOME_PREFIX = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+
+
+def expand_home(raw: str) -> str:
+    """Expand a leading `~`, `$HOME` or `${HOME}` to the home directory; nothing else."""
+    match = _HOME_PREFIX.match(raw)
+    return str(Path.home()) + raw[match.end() :] if match else raw
+
+
+def home_path(raw: str) -> Path:
+    return Path(expand_home(raw))
 
 
 class Section(BaseModel):
@@ -58,6 +70,11 @@ class Admission(Section):
     max_concurrency: int = Field(default=1, ge=1)
     command: list[str] = Field(default_factory=list)
     vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_VOCABULARY))
+
+    @field_validator("command")
+    @classmethod
+    def _expand_executable(cls, argv: list[str]) -> list[str]:
+        return [expand_home(argv[0]), *argv[1:]] if argv else argv
 
 
 class Price(Section):
@@ -139,11 +156,11 @@ class Config(Section):
 
     @property
     def cases_path(self) -> Path:
-        return (self.root / self.project.cases_dir).resolve()
+        return (self.root / home_path(self.project.cases_dir)).resolve()
 
     @property
     def records_path(self) -> Path:
-        path = Path(self.project.records_dir).expanduser()
+        path = home_path(self.project.records_dir)
         if not path.is_absolute():
             path = self.root / path
         return path.resolve()
@@ -152,7 +169,7 @@ class Config(Section):
     def scratch_path(self) -> Path | None:
         if not self.seal.scratch_root:
             return None
-        return Path(self.seal.scratch_root).expanduser().resolve()
+        return home_path(self.seal.scratch_root).resolve()
 
     def suite(self, name: str) -> Suite:
         for suite in self.suites:
@@ -201,7 +218,7 @@ def find_config(start: Path | None = None) -> Path:
 
 def load_config(path: str | Path | None = None) -> Config:
     """Read and check the config. Raises ConfigError naming the file and the bad field."""
-    cfg_path = Path(path).expanduser().resolve() if path else find_config()
+    cfg_path = home_path(str(path)).resolve() if path else find_config()
     if not cfg_path.is_file():
         raise ConfigError(f"{cfg_path}: config file not found")
     try:

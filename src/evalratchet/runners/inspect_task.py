@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evalratchet import __version__
 from evalratchet.cases import inspect_task_file
+from evalratchet.config import expand_home
 from evalratchet.errors import CaseError, ConfigError
 from evalratchet.protocols import RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import EvalCase
@@ -43,7 +44,9 @@ class InspectSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: str = Field(min_length=1)
-    executable: list[str] = Field(default_factory=lambda: [sys.executable, "-m", "inspect_ai"])
+    executable: list[str] = Field(
+        default_factory=lambda: [sys.executable, "-m", "inspect_ai"], min_length=1
+    )
     timeout_s: float = Field(default=1800, gt=0)
     per_trial_cap_usd: float | None = Field(default=None, gt=0)
     max_input_tokens_per_call: int | None = Field(default=None, ge=1)
@@ -156,7 +159,16 @@ class InspectRunner:
         s = self.settings
         spec = case.inspect
         assert spec is not None
-        argv = [*s.executable, "eval", task, "--model", s.model, "--epochs", str(epochs)]
+        argv = [
+            expand_home(s.executable[0]),
+            *s.executable[1:],
+            "eval",
+            task,
+            "--model",
+            s.model,
+            "--epochs",
+            str(epochs),
+        ]
         argv += ["--log-dir", str(log_dir), "--log-format", "json", "--display", "none"]
         argv += ["--no-fail-on-error", "--no-score-display"]
         if spec.task_args:
@@ -170,7 +182,7 @@ class InspectRunner:
         if s.max_output_tokens_per_call is not None:
             argv += ["--max-tokens", str(s.max_output_tokens_per_call)]
         if s.model_cost_config:
-            argv += ["--model-cost-config", str(Path(s.model_cost_config).expanduser())]
+            argv += ["--model-cost-config", expand_home(s.model_cost_config)]
         return argv
 
     def _launch(self, case: EvalCase, ws: TrialWorkspace, epochs: int) -> dict[int, Epoch]:
