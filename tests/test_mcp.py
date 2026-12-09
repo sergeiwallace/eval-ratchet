@@ -18,6 +18,7 @@ needs_mcp = pytest.mark.skipif(
     importlib.util.find_spec("mcp") is None, reason="the mcp extra is not installed"
 )
 CASE = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
+PLUGIN_MCP = Path(__file__).resolve().parents[1] / "plugins" / "claude-code" / ".mcp.json"
 TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "verify"}
 
 
@@ -97,23 +98,27 @@ def test_given_compare_when_called_then_it_refuses_as_not_implemented(tmp_path: 
 
 
 @needs_mcp
-def test_given_the_cli_entry_point_when_a_client_connects_over_stdio_then_it_lists_the_suites(
+def test_given_the_plugin_registration_when_a_client_starts_it_over_stdio_then_it_runs_a_suite(
     tmp_path: Path,
 ) -> None:
     from mcp import Client, StdioServerParameters
 
     cfg = project(tmp_path)
+    (server,) = json.loads(PLUGIN_MCP.read_text())["mcpServers"].values()
     params = StdioServerParameters(
-        command=sys.executable, args=["-m", "evalratchet.cli", "mcp", "--config", str(cfg)]
+        command=str(Path(sys.executable).parent / server["command"]),
+        args=server["args"],
+        cwd=cfg.parent,
     )
 
     async def go() -> Any:
         async with Client(params) as client:
-            return await client.call_tool("list_suites", {})
+            return await client.call_tool("run_suite", {"suite": "s"})
 
     result = anyio.run(go)
     assert result.is_error is False
-    assert [s["name"] for s in result.structured_content["suites"]] == ["s"]
+    run_id = result.structured_content["run"]["run_id"]
+    assert Store(tmp_path / "rec").read_suite_run(run_id).state == "complete"
 
 
 def test_given_no_mcp_extra_when_mcp_is_started_then_it_exits_2_naming_the_extra(

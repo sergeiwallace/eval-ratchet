@@ -1,0 +1,49 @@
+---
+name: evalratchet
+description: Use when asked to check, run or read the eval suites of a repository that has an evalratchet.toml, to tell whether a harness change made any recorded case worse, or to verify an eval run's records.
+---
+
+# Working with evalratchet
+
+evalratchet runs a repository's recorded eval cases several times each and keeps hash-chained
+records of every trial. Its config is `evalratchet.toml` at the repository root.
+
+Use the `evalratchet` MCP tools when they are listed. Otherwise run the CLI with `--json`, which
+prints the same JSON the tools return. Both read the config fresh on every call.
+
+## 1. Validate before you run
+
+Call `validate` (CLI: `evalratchet validate --json`). Its result has `ok`, `suites` (case count
+per suite) and `problems`. When `ok` is false, report each problem as written and stop: a run
+on an invalid config is refused anyway. `list_suites` shows each suite's runner and trial count.
+
+## 2. Run a suite
+
+Call `run_suite` with the suite name (CLI: `evalratchet run --suite NAME --json`). Leave `arm`
+as `baseline` unless you are measuring a change; a `candidate` run must also name
+`candidate_dimension`, the one comparability-key field that differs, such as `artifact_digest`.
+Pass `trials` or `cases` only when asked.
+
+The result is the SuiteRun (`run.run_id`, `run.state`) and `totals` of pass, fail and error. A
+suite whose runner calls a paid model spends money within the config's `[budget]`; tell the user
+before you run one, and never raise a limit yourself.
+
+Exit codes from the CLI, and the `exit_code` of a tool error: 2 is a refusal (invalid config or
+case, budget refused, host could not run the trial), 5 is a completed run with a failing or
+erroring trial, 1 is an internal error. A refusal is not a failing case; report its message.
+
+## 3. Read the report
+
+Call `report` with the run id (CLI: `evalratchet report RUN_ID --json`). Each entry in `cases`
+has `passes` of `trials` and either a one-sided `failure_rate_upper_bound` at `confidence`, or
+the label `correlated` with the reasons its trials were not independent. State the bound with
+any claim about a case: "3/3 passed" alone overstates what three trials show. A correlated case
+has no nominal bound; say so rather than quoting one.
+
+## 4. Verify a run
+
+Call `verify` with the run id (CLI: `evalratchet verify RUN_ID --json`). `chain: ok` means every
+record still matches its hash chain. An error names the first break; treat the run as
+untrustworthy and say which record broke.
+
+`compare` is not available in this version and returns a not-implemented error.
