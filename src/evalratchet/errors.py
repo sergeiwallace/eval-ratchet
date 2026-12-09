@@ -73,6 +73,11 @@ class ConfirmationCapReached(Refusal):
     is launched or written."""
 
 
+class DraftRefused(Refusal):
+    """A draft run reached a comparison, a re-run, a round count or a calibration: refused with
+    nothing written."""
+
+
 class IntegrityRefused(EnvironmentRefused):
     """A trial process could write a protected path or read the record store: the round stops
     before any grader runs and no record is written."""

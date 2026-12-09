@@ -19,6 +19,10 @@ from evalratchet.errors import EvalratchetError
 
 EXIT_OK, EXIT_INTERNAL, EXIT_REFUSAL, EXIT_HOLD, EXIT_FAILING = 0, 1, 2, 3, 5
 NOT_IMPLEMENTED = "not implemented in this version"
+DRAFT_NOTICE = (
+    "draft run: its cases were not admitted, so compare, verify --rerun, mark-useful, "
+    "review-revert and calibrate refuse it and rounds skips it"
+)
 
 Outcome = tuple[Any, str, int]
 
@@ -74,8 +78,10 @@ def run(
     case_ids: list[str] | None = None,
     artifact_digest: str | None = None,
     commit: str | None = None,
+    draft: bool = False,
 ) -> Outcome:
-    """Run a suite. The payload is the SuiteRun as written to the store, plus outcome totals."""
+    """Run a suite. The payload is the SuiteRun as written to the store, plus outcome totals.
+    A `draft` run runs unadmitted cases; its payload says that nothing compares it."""
     from evalratchet.engine import run_suite
     from evalratchet.store import Store
 
@@ -88,6 +94,7 @@ def run(
         case_ids=case_ids or None,
         artifact_digest=artifact_digest,
         commit=commit,
+        draft=draft,
     )
     store = Store(cfg.records_path)
 
@@ -97,6 +104,8 @@ def run(
 
     totals = totals_of(result.run_id)
     payload: dict[str, Any] = {"run": result.model_dump(mode="json"), "totals": totals}
+    if draft:
+        payload["draft_notice"] = DRAFT_NOTICE
     failing = totals["fail"] + totals["error"]
     if result.negative_control_run_id:
         control = totals_of(result.negative_control_run_id)
@@ -107,9 +116,10 @@ def run(
 
 def report_text(data: dict[str, Any], summary: bool) -> str:
     totals = data["totals"]
+    marks = "".join(f"  {m}" for m in ("draft", "advisory") if data["run"].get(m))
     head = (
         f"{data['run']['run_id']}  suite={data['run']['suite']}  arm={data['run']['arm']}  "
-        f"pass={totals['pass']} fail={totals['fail']} error={totals['error']}"
+        f"pass={totals['pass']} fail={totals['fail']} error={totals['error']}{marks}"
     )
     if summary:
         return head

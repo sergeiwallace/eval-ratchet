@@ -184,6 +184,11 @@ def render(store: Store, comparison_id: str) -> str:
         f"candidate dimension `{cmp.candidate_dimension}`"
         + (f", split {cmp.split}." if cmp.split else "."),
     ]
+    if cmp.verdict == "advisory":
+        lines.append(
+            "An advisory suite: the cases below are reported, and nothing is kept, reverted or "
+            "promoted on them."
+        )
     if cmp.waiver_ref:
         lines.append(f"Waivers: {cmp.waiver_ref}.")
     lines += ["", "#### Decisive cases", ""]

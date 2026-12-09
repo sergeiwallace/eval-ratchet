@@ -40,6 +40,7 @@ def fixture_run(
     extra_trials: list[tuple[str, int, str]] | None = None,
     case_ids: list[str] | None = None,
     graders: list[dict[str, Any]] | None = None,
+    record_fields: dict[str, Any] | None = None,
     **run_fields: Any,
 ) -> SuiteRun:
     """Write a finished run whose case `c` has one trial per letter of `outcomes[c]`.
@@ -113,6 +114,7 @@ def fixture_run(
             ],
         )
         fields["dependence"] = {**fields["dependence"], "process_id": 1000 + len(members)}
+        fields.update(record_fields or {})
         record = store.append_record(run_id, fields)
         members.append(record.record_id)
         written.append(record)

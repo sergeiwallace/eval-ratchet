@@ -31,7 +31,7 @@ from evalratchet.cases import (
 )
 from evalratchet.config import Config
 from evalratchet.engine import OVERLAY_IGNORE as EXPECTED_FILE
-from evalratchet.engine import build_runner
+from evalratchet.engine import build_runner, counted
 from evalratchet.errors import AdmissionRefused, CaseError, ConfigError, Refusal, describe
 from evalratchet.protocols import TrialSpec
 from evalratchet.records import AdversarialResult, EvalCase, TaskValidityReview, Validation
@@ -126,8 +126,11 @@ def case_problems(cfg: Config, case: LoadedCase) -> list[str]:
             )
         if g.blocking and getattr(grader, "deterministic", False):
             blocking_deterministic = True
-    if not blocking_deterministic:
-        problems.append("needs at least one blocking deterministic grader")
+    if not blocking_deterministic and not cfg.suite(rec.suite).advisory:
+        problems.append(
+            "needs at least one blocking deterministic grader (only an advisory suite's "
+            "cases may have none)"
+        )
     ws = rec.workspace
     if ws.repo == SELF_REPO and cfg.repo_root is None:
         problems.append("workspace repo '@self' needs the config inside a git repository")
@@ -220,8 +223,10 @@ def trial_evidence(label: str, out: Any) -> dict[str, Any]:
     }
 
 
-def evidence_line(e: dict[str, Any]) -> str:
-    failed = [g["type"] for g in e["graders"] if g["blocking"] and g["passed"] is not True]
+def evidence_line(e: dict[str, Any], advisory: bool = False) -> str:
+    failed = [
+        g["type"] for g in e["graders"] if (advisory or g["blocking"]) and g["passed"] is not True
+    ]
     return (
         f"{e['label']}: {e['outcome']} (exit {e['exit_code']}; failed: {failed or 'none'}"
         + (f"; {e['detail']}" if e["detail"] else "")
@@ -229,8 +234,9 @@ def evidence_line(e: dict[str, Any]) -> str:
     )
 
 
-def _failed_types(outcome: Any) -> list[str]:
-    return [g.type for g in outcome.grader_results if g.blocking and g.passed is not True]
+def _failed_types(outcome: Any, advisory: bool = False) -> list[str]:
+    """The grader types a trial's outcome failed on (`engine.counted`)."""
+    return [g.type for g in counted(outcome.grader_results, advisory) if g.passed is not True]
 
 
 def _render_validation(v: Validation) -> str:
@@ -351,12 +357,14 @@ def _admit(
     ref = trial("reference", reference)
     reference_passes = ref.outcome == "pass"
     if not reference_passes:
-        reasons.append(f"reference solution did not pass ({ref.outcome}: {_failed_types(ref)})")
+        reasons.append(
+            f"reference solution did not pass ({ref.outcome}: {_failed_types(ref, suite.advisory)})"
+        )
 
     null_dir = case_dir / NULL_DIR
     null_expected = _expected_failure(null_dir, required=False) if null_dir.is_dir() else None
     null = trial("null", null_dir if null_dir.is_dir() else None)
-    null_failed = _failed_types(null)
+    null_failed = _failed_types(null, suite.advisory)
     null_fails = null.outcome == "fail" and (null_expected is None or null_expected in null_failed)
     if not null_fails:
         reasons.append(f"null solution did not fail as intended ({null.outcome}: {null_failed})")
@@ -366,7 +374,7 @@ def _admit(
     for adv_dir in sorted(p for p in adv_root.iterdir() if p.is_dir()) if adv_root.is_dir() else []:
         expected = _expected_failure(adv_dir, required=True) or ""
         res = trial(f"adversarial-{adv_dir.name}", adv_dir)
-        failed = _failed_types(res)
+        failed = _failed_types(res, suite.advisory)
         observed = ",".join(failed) if res.outcome == "fail" else None
         adversarial.append(
             AdversarialResult(id=adv_dir.name, expected_failure=expected, observed_failure=observed)
@@ -379,7 +387,7 @@ def _admit(
     reasons += review_problems(cfg, case.record.author.kind, case.record.author.family, review)
     if reasons:
         lines = [f"case {case.case_id} not admitted: " + "; ".join(reasons)]
-        lines += [evidence_line(e) for e in evidence]
+        lines += [evidence_line(e, suite.advisory) for e in evidence]
         raise AdmissionRefused("\n  ".join(lines), details=details())
     validation = Validation(
         reference_passes=True,

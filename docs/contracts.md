@@ -34,6 +34,8 @@ runner = "command"                     # default runner for cases that name none
 split = "development"                  # development | sealed
 blocking = false                       # a blocking suite refuses any spending runner that
                                        # has no per-trial cost cap
+advisory = false                       # true: the suite reports and decides nothing; its cases
+                                       # need no blocking grader (section 2.2)
 # negative_control = "<suite>"         # optional: another configured suite that runs beside
                                        # every candidate round on the same candidate value
                                        # (section 5.1)
@@ -180,7 +182,8 @@ type = "regex"
 spec = { target = "stderr", pattern = "BLOCKED" }
 blocking = true
 
-[validation]                           # written by `evalratchet admit`, never by hand
+[validation]                           # written by `evalratchet admit`, never by hand; a
+                                       # placeholder reviewer is a false admission (2.1)
 reference_passes = true
 null_fails = true
 adversarial_solutions = [{ id = "always-exit-0", expected_failure = "exit_code", observed_failure = "exit_code" }]
@@ -190,6 +193,64 @@ validated_at = "2026-12-09T00:00:00Z"
 
 A case directory may also hold `reference/` (the reference solution), `null/` and
 `adversarial/<id>/`, which admission applies to the workspace in turn.
+
+### 2.1 Admission and draft runs
+
+`run` refuses (exit 2, `not admitted`) a case whose `[validation]` table is missing or records a
+failed check. The table is evidence only when `admit` wrote it after a real review: a reviewer
+recorded to get past the refusal, such as a placeholder id no one answers for, is a false
+admission. Every scored round of the case then rests on a task-validity review that never
+happened, and nothing in the engine can tell. The template cases `init` writes carry such a
+placeholder, marked in a comment above their table; re-admit them with a real reviewer before
+trusting a round on them.
+
+To try a case before it is reviewed, run it as a draft: `evalratchet run --suite NAME --draft`.
+A draft run skips the admission check, the solutions and the review. It still makes the
+case-shape checks `admit` makes (a known runner and graders, valid grader specs, the workspace
+form, and a blocking deterministic grader outside an advisory suite), so a case `admit` would
+refuse for its shape is refused as a draft too (exit 2); the vocabulary check is left to
+`admit`. Everything else is a scored run's: the seal, the sandbox, the reach check, the
+budget ledger, the trusted-copy restore and the records. A draft candidate runs no negative
+control. Its SuiteRun and every RoundRecord carry `draft = true`, inside each record's
+`record_sha256` and signature, so clearing the flag breaks `verify`. The run prints that it is a
+draft (`run --json` adds `draft_notice`, and `report` marks it).
+
+Nothing a draft writes is compared, promoted or accepted:
+
+- `compare` refuses a draft run in either arm (exit 2, `is a draft run`) and writes nothing, no
+  ComparisonRefusal included; `latest` never selects a draft baseline.
+- `verify --rerun` refuses a comparison that names a draft run (exit 2) before any trial.
+- `mark-useful` and `review-revert` refuse it (exit 2, `is not a round: it names draft run(s)`).
+- `rounds` skips it: such a comparison is not a round and is not counted.
+- `calibrate --run` refuses a draft run (exit 2) before it scores anything.
+- The fix gate reads verdicts on a fix diff and reach results, never a run or a comparison, so a
+  draft cannot reach it; `require_promotable` only sees comparisons, which a draft never gets.
+
+A run is draft when its SuiteRun or any of its records says so, read from the raw files, so a
+SuiteRun with the flag removed still refuses through its records. `verify RUN_ID` checks a
+draft's chain like any other.
+
+### 2.2 Advisory suites
+
+A suite with `advisory = true` reports and decides nothing. Its cases may have no blocking
+grader, which `validate` and `admit` refuse in any other suite (`needs at least one blocking
+deterministic grader`): a scored suite with no blocking grader cannot decide anything, so the
+default stays a blocking-grader suite. In an advisory suite a trial's outcome counts every
+grader result, blocking or not, except a pairwise judge's ordered observations (section 13.2):
+`pass` when every one passed, `fail` when any failed or was indeterminate. Admission uses the
+same rule, so the reference must pass every grader and the null must fail one. Its SuiteRuns
+and RoundRecords carry `advisory = true`, signed like `draft`.
+
+`compare` on an advisory pair returns verdict `advisory`, exit 0, `promotable = false`, with the
+four case lists as they stand (a regression stays `suspected`). It writes no confirmation plan,
+launches nothing under `--confirm`, runs no ablation and leaves the candidate `complete`, so it is
+never a kept baseline. A pair is advisory when the config marks the candidate's suite advisory,
+or either SuiteRun, or any record of either run: clearing the config key or a SuiteRun flag
+does not turn an advisory round into a keep or a revert. `verify --rerun` refuses an advisory
+comparison (exit 2), `rounds` does not count it, and `mark-useful` refuses it. Config load
+refuses (exit 2) an advisory suite that is also `blocking`, one with a `negative_control`, and a
+suite whose `negative_control` names an advisory suite; a control run that compares as advisory
+at compare time refuses the round.
 
 Each `adversarial/<id>/` holds an `expected.toml` with one key, `expected_failure`, naming the
 grader type that must fail. `null/` may hold one too; without it any blocking failure counts. A
@@ -431,7 +492,8 @@ The `llm` grader is the engine's model judge (section 13.2). Its plugin entry po
 spec; called outside the engine, which budgets its calls, it returns an advisory indeterminate.
 
 A trial's outcome is `pass` when every blocking grader passed, `fail` when any blocking grader
-failed, and `error` when the runner did not complete.
+failed, and `error` when the runner did not complete. In an advisory suite every grader result
+but a pairwise judge's ordered observations counts in place of the blocking ones (section 2.2).
 
 ### 4.1 Where a check script lives
 
@@ -527,8 +589,9 @@ Model section exactly; the engine adds `schema_version` to each.
   `negative_control_run_id` (the control suite's run beside a candidate round), `ablation_clause`,
   `confirmation_attempt` (shared by both arms of one `--confirm` launch; only a pair from one
   attempt confirms), `control_of` (on a no-plugin arm: the `with` run it was launched beside),
-  `arms_key` (on a confirmation or ablation run: the arms key it serves) and `reduction_of` (on a
-  reduced candidate: the arms key whose dead clauses it leaves out).
+  `arms_key` (on a confirmation or ablation run: the arms key it serves), `reduction_of` (on a
+  reduced candidate: the arms key whose dead clauses it leaves out), `draft` (section 2.1) and
+  `advisory` (section 2.2), both false by default.
 - `RoundRecord` (one per case trial): `record_id`, `run_id`, `arm`, `plugin_arm`, `case_id`,
   `trial`, `invocation_id`, `writer_id`, `author_family`, `seal_tier`, `dependence` (`seed`,
   `order_index`, `host`, `time_bucket`, `provider_cache_state`, `process_id`, `dependent_group`),
@@ -539,7 +602,10 @@ Model section exactly; the engine adds `schema_version` to each.
   content), `cost_usd` (null for runners that do not spend), `wall_seconds`, `admission`
   (`{exit_code, output}` from the admission command read before this trial, output truncated to
   1000 characters; null when no admission command is configured), `started_at`, `ended_at`,
-  `previous_record_sha256`, `record_sha256`, `signature`. The store sets `writer_id` and
+  `previous_record_sha256`, `record_sha256`, `signature`, `draft` and `advisory` (copied from
+  the SuiteRun and inside `record_sha256`; each is written only when true, so a plain record
+  has the canonical form a 0.2.2 record has and an existing store still verifies). The store
+  sets `writer_id` and
   `signature` (section 11.3); `verify` refuses a record without either.
   `wall_seconds`, `cost_usd` and `admission` are benchmark fields, not comparability-key fields.
 - `Comparison`: `baseline_run_id`, `candidate_run_id`, `candidate_dimension`, `key_diff`,
@@ -549,7 +615,7 @@ Model section exactly; the engine adds `schema_version` to each.
   improvement_case_ids, trials_per_arm, max_attempts, confidence, bound_confidence, planned_at}`
   or null), `confirmation_attempts[]` (the attempt ids counted against the plan, in launch
   order), `verdict` (`keep | revert | hold-for-confirmation | waiver-pending |
-  keep-with-waiver | keep-provisional`), `promotable` (bool), `waiver_ref`, `review_outcome`,
+  keep-with-waiver | keep-provisional | advisory`), `promotable` (bool), `waiver_ref`, `review_outcome`,
   `reviewed_by`, `reviewed_at`, `comparison_id`, `split`, `compared_at`, `refusals[]` (what stopped a launch the
   comparison asked for), `waiver_problems[]`, `negative_control` (`{suite, comparison_id,
   run_ids, verdict}` or null), `ablation` (`[{clause_id, run_id, verdict_changed,
@@ -611,7 +677,9 @@ run's id plus `-without`.
 
 ### 5.1 Comparison rules
 
-`compare` refuses (exit 2, with a ComparisonRefusal) unless both runs are complete, their chains
+`compare` refuses a draft run (exit 2, writing nothing, section 2.1) and returns `advisory` for an
+advisory pair (section 2.2) before any rule below applies. Otherwise it refuses (exit 2, with a
+ComparisonRefusal) unless both runs are complete, their chains
 verify, each holds exactly one record per trial for every case in its `case_ids` and none for
 any other case (a missing case is named), their suite, split, case set, trial
 count and plugin arm match, and every case's comparability key is equal outside the candidate's
@@ -668,7 +736,7 @@ waiver is filed but does not validate. A waiver validates only when it names thi
 case, carries evidence, scope and an authority reference, has not expired, and its `authorized_by`
 is a `human` in `[waivers] authorities`; a file that does not load as a WaiverRecord, such as a
 free-text reason, never validates. `promotable` is false for every verdict but `keep` and
-`keep-with-waiver`, and a `keep-with-waiver` is not promotable on the sealed split or when the
+`keep-with-waiver` (so `advisory` never is), and a `keep-with-waiver` is not promotable on the sealed split or when the
 confirmation run's candidate failed a deterministic blocking grader on a waived regression; `require_promotable(*comparisons)`
 refuses unless each given comparison is promotable. A `keep` or `keep-with-waiver` sets the
 candidate run `kept`, a `revert` sets it `reverted`; any other verdict leaves it `complete`.
@@ -767,7 +835,8 @@ evalratchet validate [--config PATH]        check config and every case
 evalratchet admit CASE_DIR [--reviewer ...] run admission (reference, null, adversarial) and
                                             write the validation table
 evalratchet run --suite NAME [--arm baseline|candidate] [--candidate-dimension FIELD]
-                [--trials K] [--case ID ...] [--artifact-digest SHA] [--commit SHA]
+                [--trials K] [--case ID ...] [--artifact-digest SHA] [--commit SHA] [--draft]
+                                            --draft: run unadmitted cases (section 2.1)
 evalratchet report RUN_ID [--summary] [--json]
 evalratchet report --compare COMPARISON_ID [--format text|markdown] [--json]
 evalratchet compare BASELINE_RUN_ID|latest CANDIDATE_RUN_ID [--confirm] [--json]
@@ -825,9 +894,9 @@ Exit codes, fixed:
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; for `compare`, verdict `keep` or `keep-with-waiver` |
+| 0 | Success; for `compare`, verdict `keep`, `keep-with-waiver` or `advisory` |
 | 1 | Internal error |
-| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), a trial that could reach a protected path, key mismatch, chain broken or a signature refused, a confirmation attempt past the plan's cap, a fix diff refused or failed by its verifier |
+| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), a trial that could reach a protected path, key mismatch, chain broken or a signature refused, a confirmation attempt past the plan's cap, a draft run given to `compare`, `verify --rerun`, `mark-useful`, `review-revert` or `calibrate`, a fix diff refused or failed by its verifier |
 | 3 | `compare` verdict `hold-for-confirmation`, `waiver-pending` or `keep-provisional`; `fix gate` decision `hold` |
 | 4 | `compare` verdict `revert` |
 | 5 | `run` completed with at least one failing or erroring trial |
@@ -841,7 +910,7 @@ Exit codes, fixed:
 |---|---|---|
 | `list_suites` | none | `{suites: [...]}`, each suite's config table (no CLI command) |
 | `validate` | none | `validate --json` |
-| `run_suite` | `suite`, `arm` (default `baseline`), `trials?`, `cases?`, `candidate_dimension?`, `artifact_digest?`, `commit?` | `run --json`: the SuiteRun as the store holds it, and `totals` |
+| `run_suite` | `suite`, `arm` (default `baseline`), `trials?`, `cases?`, `candidate_dimension?`, `artifact_digest?`, `commit?`, `draft` (default false) | `run --json`: the SuiteRun as the store holds it, and `totals` |
 | `report` | `run_id` | `report --json` |
 | `compare` | `baseline_run_id` (a run id or `latest`), `candidate_run_id`, `confirm` (default false) | `compare --json`: the Comparison; a refusal is an error naming each difference |
 | `rounds` | none | `rounds --json`: `{rounds, useful, useful_comparison_ids, required, nightly_allowed}` |
@@ -1070,8 +1139,8 @@ rerun` and the comparison's id; such a run is never selected as a baseline. A ca
 comparability key the current config would not reproduce (its case set included) refuses the
 re-run before any trial starts (exit 2). Both stored runs' chains and signatures are verified
 first, and any break refuses the re-run (exit 2) before a stored field is used. A refused
-comparison, or one that measures a plugin, has nothing to re-run and is refused too. The stored
-comparison is not changed.
+comparison, one that measures a plugin, an advisory comparison and one naming a draft run have
+nothing to re-run and are refused too. The stored comparison is not changed.
 
 The result is `comparison_id`, `stored_verdict`, `verdict`, `promotable`, `agrees` (whether the two
 verdicts match), `rerun_run_ids` and the four case lists of the fresh pair. No waiver applies: a
@@ -1204,8 +1273,8 @@ judging is not offered.
 
 `evalratchet calibrate JUDGE` takes a configured judge name (its current id) or a judge id, the
 label set (`--labels`, default `[judges] label_set`) and the judge's verdicts (`--verdicts FILE`
-or `--run RUN_ID` repeated, not both). It refuses when the judge has no verdicts there. Each
-`--run` is verified first, its chain and every signature as `verify` checks them, and a run that
+or `--run RUN_ID` repeated, not both). It refuses when the judge has no verdicts there, and
+refuses a draft run (section 2.1). Each `--run` is verified first, its chain and every signature as `verify` checks them, and a run that
 does not verify refuses the calibration (exit 2) with nothing written. Only a calibration from
 recorded runs is signed with the store's writer key and written; one from a verdicts file is
 reported and never stored, since nothing ties a file to the engine's own judge calls. The same

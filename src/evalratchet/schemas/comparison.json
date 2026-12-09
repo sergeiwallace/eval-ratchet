@@ -326,7 +326,8 @@
           "revert",
           "hold-for-confirmation",
           "waiver-pending",
-          "keep-provisional"
+          "keep-provisional",
+          "advisory"
         ]
       }
     },
@@ -595,7 +596,8 @@
         "hold-for-confirmation",
         "waiver-pending",
         "keep-with-waiver",
-        "keep-provisional"
+        "keep-provisional",
+        "advisory"
       ],
       "title": "Verdict",
       "type": "string"

@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from evalratchet import signing
-from evalratchet.errors import ChainBroken, Refusal
+from evalratchet.errors import ChainBroken, DraftRefused, Refusal
 from evalratchet.records import (
     Comparison,
     JudgeCalibration,
@@ -238,6 +238,43 @@ class Store:
             return SuiteRun.model_validate_json(path.read_text(encoding="utf-8"))
         except ValidationError as exc:
             raise ChainBroken(f"suite_run.json of {run_id} does not load: {exc}") from exc
+
+    def is_draft(self, run_id: str) -> bool:
+        """Whether the run or any of its records is marked draft. Read from the raw lines, so
+        a record that no longer loads still counts, and a SuiteRun whose flag was cleared does
+        not hide the signed flag its records carry."""
+        path = self.suite_run_path(run_id)
+        docs = [path.read_text(encoding="utf-8")] if path.is_file() else []
+        records = self.records_path(run_id)
+        docs += records.read_text(encoding="utf-8").splitlines() if records.is_file() else []
+        for doc in docs:
+            try:
+                data = json.loads(doc)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict) and data.get("draft") is True:
+                return True
+        return False
+
+    def verified_marks(self, run_id: str) -> tuple[bool, bool]:
+        """Verify the run's chain and signatures (ChainBroken otherwise), then return whether it
+        is draft and whether it is advisory, from the verified records and the SuiteRun. A flag
+        on either counts, so clearing the unsigned SuiteRun's does not clear the run's."""
+        self.verify(run_id)
+        run = self.read_suite_run(run_id)
+        records = self.read_records(run_id)
+        draft = run.draft or any(r.draft for r in records)
+        return draft, run.advisory or any(r.advisory for r in records)
+
+    def refuse_draft(self, run_id: str, role: str) -> None:
+        """Raise DraftRefused for a draft run: nothing a draft writes is compared, re-run,
+        counted as a round or used to calibrate."""
+        if self.is_draft(run_id):
+            raise DraftRefused(
+                f"{role} run {run_id} is a draft run (`run --draft`): its cases were not "
+                "admitted, so no comparison, re-run, round or calibration accepts it; admit the "
+                "cases and run again without --draft"
+            )
 
     def _last_digest(self, run_id: str) -> str:
         path = self.records_path(run_id)

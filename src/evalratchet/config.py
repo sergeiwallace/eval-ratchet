@@ -58,6 +58,10 @@ class Suite(Section):
     # A suite of unrelated regression cases every candidate round of this suite also runs; a
     # regression there counts in the verdict like any other (design D-16).
     negative_control: str | None = None
+    # An advisory suite reports and decides nothing: its cases need no blocking grader, a
+    # trial's outcome counts every grader, and its comparison is `advisory`, never keep,
+    # revert or promotable.
+    advisory: bool = False
 
 
 class Seal(Section):
@@ -522,6 +526,20 @@ def load_config(path: str | Path | None = None) -> Config:
             raise ConfigError(
                 f"{cfg_path}: suites.{suite.name}.negative_control: {control!r} is not another "
                 "configured suite"
+            )
+        if suite.advisory and suite.blocking:
+            raise ConfigError(
+                f"{cfg_path}: suites.{suite.name}: an advisory suite cannot also be blocking"
+            )
+        if suite.advisory and control is not None:
+            raise ConfigError(
+                f"{cfg_path}: suites.{suite.name}.negative_control: an advisory suite decides "
+                "nothing, so it has no negative control"
+            )
+        if control is not None and cfg.suite(control).advisory:
+            raise ConfigError(
+                f"{cfg_path}: suites.{suite.name}.negative_control: {control!r} is advisory, "
+                "and an advisory suite cannot fold into a keep or revert"
             )
     _check_protected(cfg, cfg_path)
     clause_ids = [c.id for c in cfg.ablation.clauses]

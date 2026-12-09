@@ -16,8 +16,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -29,7 +31,13 @@ DETAIL_MAX = 500
 TRACE_REF_MAX = 1024
 _TRACE_REF = re.compile(r"^(?:sha256:[0-9a-f]{64}|[^\s\x00]+)$")
 
-NON_PROMOTABLE_VERDICTS = ("revert", "hold-for-confirmation", "waiver-pending", "keep-provisional")
+NON_PROMOTABLE_VERDICTS = (
+    "revert",
+    "hold-for-confirmation",
+    "waiver-pending",
+    "keep-provisional",
+    "advisory",
+)
 
 
 class Record(BaseModel):
@@ -198,6 +206,13 @@ class SuiteRun(Record):
     # reduced candidate, `reduction_of`: the arms key whose dead clauses it leaves out.
     arms_key: str | None = None
     reduction_of: str | None = None
+    # A draft run (`run --draft`) ran cases admission has not admitted: no comparison,
+    # re-run, round count or calibration accepts it. Every record repeats the flag inside its
+    # signed digest, so clearing it here does not make the run comparable.
+    draft: bool = False
+    # A run of an advisory suite (`[[suites]] advisory = true`): it is reported, and its
+    # comparison is `advisory`, never keep, revert or promotable. Its records repeat the flag.
+    advisory: bool = False
 
 
 # RoundRecord ----------------------------------------------------------------------------------
@@ -295,6 +310,10 @@ class RoundRecord(Record):
     previous_record_sha256: Sha256
     record_sha256: Sha256
     signature: str | None = None
+    # Copied from the SuiteRun and covered by record_sha256 and the signature, so neither flag
+    # can be cleared without `verify` refusing the run.
+    draft: bool = False
+    advisory: bool = False
 
     @field_validator("trace_ref")
     @classmethod
@@ -310,6 +329,16 @@ class RoundRecord(Record):
         if self.seal_tier != self.comparability_key.seal_tier:
             raise ValueError("seal_tier differs from comparability_key.seal_tier")
         return self
+
+    @model_serializer(mode="wrap")
+    def _flags_only_when_set(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A record that is neither draft nor advisory serializes, and so is digested and
+        signed, exactly as one 0.2.2 wrote without the two fields."""
+        data = handler(self)
+        for flag in ("draft", "advisory"):
+            if data.get(flag) is False:
+                del data[flag]
+        return data
 
 
 # Comparison -----------------------------------------------------------------------------------
@@ -429,6 +458,7 @@ class Comparison(Record):
         "waiver-pending",
         "keep-with-waiver",
         "keep-provisional",
+        "advisory",
     ]
     promotable: bool
     waiver_ref: str | None = None
