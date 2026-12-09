@@ -671,12 +671,18 @@ digest when it passes or the grader's code digest when it has none; a failing an
   `seal.exclude_paths` removed; the clone deleted after grading; the free-space floor checked
   before each trial; admission before each launch. A run fetches each (source, commit) once into
   a sealed template there (checked out, purged and verified) and gives each trial its own byte
-  copy of it in a new directory, never a hard link or an alternate; the copy is checked again
-  before the trial starts (no excluded path, only the pinned commit, no ref, no excluded object)
-  and a copy that fails refuses the trial. The templates are deleted when the run ends, on error
-  too, and are in every trial's protected read set (section 11.2), so a trial whose mounts expose
-  one is refused. The Claude Code runners also run the agent in a bubblewrap sandbox
-  (`evalratchet.sandbox`) whose root holds only the read-only system directories, a private `/proc`, `/dev` and `/tmp`, the clone and a fresh `HOME` read-write, and
+  copy of it in a new directory. Runs launched together (two arms, a confirmation, a negative
+  control) each keep their own templates and fixture repositories. A template's and a copy's
+  `.git` must be a plain directory with no symlink, `objects/info/alternates`, `commondir` or
+  `gitdir`, and a copy shares no inode with its template. The copy is checked again before the
+  trial starts (no excluded path, only the pinned commit, no ref, no excluded object) and a copy
+  that fails refuses the trial. Copies are deleted after their trial and templates when the run
+  ends, on error too; a directory that is still on disk after the delete is retried with its
+  permissions restored refuses the round (exit 2), naming it. Templates are in every trial's
+  protected read set (section 11.2), so a trial whose mounts expose one is refused. The Claude
+  Code runners also run the agent in a bubblewrap sandbox (`evalratchet.sandbox`) whose root
+  holds only the read-only system directories, a private `/proc`, `/dev` and `/tmp`, the clone
+  and a fresh `HOME` read-write, and
   the executable, `ro_paths` and `credential_paths` read-only, with only the enumerated
   environment. Every shell the agent starts runs through `CLAUDE_CODE_SHELL_PREFIX` in a second
   bwrap layer with no network, a private PID namespace and `/proc`, the credential mounts and

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from evalratchet import engine, seal
+from evalratchet.config import load_config
 from evalratchet.errors import SealRefused
 from evalratchet.store import Store
 from tests.agents import needs_bwrap
@@ -317,3 +318,33 @@ def test_given_a_copy_that_cannot_be_deleted_when_the_trial_ends_then_the_round_
     assert result.exit_code == 2
     error = json.loads(result.stdout)["error"]
     assert f"could not delete {scratch}/w-" in error
+
+
+def test_given_two_runs_at_one_commit_when_executed_together_then_each_seals_its_own_template(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = self_project(tmp_path, body=PASSING)
+    write_case(tmp_path / "harness", "f1", PASSING)
+    git(tmp_path / "harness", "add", "-A")
+    git(tmp_path / "harness", "commit", "-qm", "f1")
+    fetched: list[str] = []
+    real = seal.git
+
+    def counting(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
+        if args[:1] == ("fetch",):
+            fetched.append(args[-2])
+        return real(cwd, *args, env=env)
+
+    monkeypatch.setattr(seal, "git", counting)
+    cfg = load_config(cfg_path)
+    baseline = engine.prepare_run(cfg, "s", trials=2)
+    candidate = engine.prepare_run(
+        cfg, "s", arm="candidate", candidate_dimension="artifact_digest", trials=2
+    )
+    runs = engine.execute_runs([baseline, candidate])
+    assert [r.state for r in runs] == ["complete", "complete"]
+    # Two runs, each with the self commit and the fixture: four fetches, two per run.
+    assert len(fetched) == 4, fetched
+    assert fetched.count(str(cfg.repo_root)) == 2, "no two runs share a template"
+    assert len(set(fetched)) == 3, "no two runs share a fixture repository"
+    assert list((tmp_path / "scratch").iterdir()) == []
