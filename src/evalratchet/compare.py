@@ -668,7 +668,8 @@ def negative_control(cfg: Config, store: Store, cand: Arm, confirm: bool) -> Com
     """
     if cand.run.purpose != "round":
         return None
-    control_suite = cfg.suite(cand.run.suite).negative_control
+    configured = next((s for s in cfg.suites if s.name == cand.run.suite), None)
+    control_suite = configured.negative_control if configured else None
     control_id = cand.run.negative_control_run_id
     if control_suite is None and control_id is None:
         return None
