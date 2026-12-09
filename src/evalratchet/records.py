@@ -105,6 +105,14 @@ class PluginSpec(Strict):
         return graders
 
 
+class InspectSpec(Strict):
+    """An `inspect` case: the Inspect AI task to run and the one sample it is scored on."""
+
+    task: str = Field(min_length=1)  # "<file>.py[@name]" beside case.toml, or a registry name
+    task_args: dict[str, Any] = Field(default_factory=dict)
+    sample_id: str | int | None = None
+
+
 class AdversarialResult(Strict):
     id: str
     expected_failure: str
@@ -144,6 +152,7 @@ class EvalCase(Record):
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
     plugin: PluginSpec | None = None
+    inspect: InspectSpec | None = None
     vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 

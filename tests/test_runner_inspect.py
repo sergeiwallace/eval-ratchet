@@ -1,0 +1,111 @@
+"""The `inspect` runner, driven through `evalratchet run` on Inspect's `mockllm/model`."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from evalratchet.store import Store
+from tests.helpers import cli, write_case, write_config
+
+needs_inspect = pytest.mark.skipif(
+    importlib.util.find_spec("inspect_ai") is None, reason="the inspect extra is not installed"
+)
+TASK = """
+from inspect_ai import Task, task
+from inspect_ai.dataset import Sample
+from inspect_ai.scorer import includes
+from inspect_ai.solver import generate
+
+
+@task
+def echo(target: str = "Default output", samples: int = 1):
+    return Task(
+        dataset=[Sample(id=f"s{i}", input="say it", target=target) for i in range(samples)],
+        solver=generate(),
+        scorer=includes(),
+    )
+"""
+CASE = """
+prompt = ""
+runner = "inspect"
+inspect = {{ task = "task.py@echo", task_args = {args} }}
+
+[[graders]]
+type = "exit_code"
+spec = {{ equals = 0 }}
+"""
+RUNNER = '\n[runners.inspect]\nmodel = "mockllm/model"\ntimeout_s = 300\n'
+
+
+def project(tmp_path: Path, args: str = "{}") -> Path:
+    cfg = write_config(tmp_path / "p", tmp_path / "rec", extra=RUNNER)
+    write_case(tmp_path / "p", "a", CASE.format(args=args), files={"task.py": TASK})
+    return cfg
+
+
+def run(cfg: Path, trials: int) -> tuple[int, dict[str, Any]]:
+    result = cli("run", "--suite", "s", "--trials", str(trials), "--config", str(cfg), "--json")
+    return result.exit_code, json.loads(result.stdout)
+
+
+@needs_inspect
+def test_given_an_inspect_task_when_a_suite_runs_k_trials_then_one_launch_scores_each_epoch_as_a_trial(
+    tmp_path: Path,
+) -> None:
+    cfg = project(tmp_path)
+    code, data = run(cfg, trials=3)
+    assert code == 0, data
+    run_id = data["run"]["run_id"]
+    records = Store(tmp_path / "rec").read_records(run_id)
+    assert sorted(r.trial for r in records) == [1, 2, 3]
+    assert {r.outcome for r in records} == {"pass"}
+    assert {r.comparability_key.agent_model for r in records} == {"mockllm/model"}
+    assert {r.comparability_key.resource_limits["runner"] for r in records} == {"inspect@0.1.0"}
+    assert len({r.dependence.process_id for r in records}) == 1
+    logs = list((tmp_path / "rec" / "runs" / run_id).glob("artifacts/a/*/inspect-log/*.json"))
+    assert len(logs) == 1
+    for trial in (1, 2, 3):
+        summary = json.loads(
+            (
+                tmp_path / "rec" / "runs" / run_id / "artifacts" / "a" / str(trial) / "stdout.txt"
+            ).read_text()
+        )
+        assert summary["epoch"] == trial and summary["scores"] == {"includes": "C"}
+    report = cli("report", run_id, "--config", str(cfg), "--json")
+    (entry,) = json.loads(report.stdout)["cases"]
+    assert entry["label"] == "correlated"
+
+
+@needs_inspect
+def test_given_a_target_the_model_misses_when_run_then_every_trial_fails_with_exit_5(
+    tmp_path: Path,
+) -> None:
+    code, data = run(project(tmp_path, args='{ target = "never said" }'), trials=2)
+    assert code == 5
+    assert data["totals"] == {"pass": 0, "fail": 2, "error": 0}
+
+
+@needs_inspect
+def test_given_a_task_with_two_samples_and_no_sample_id_when_run_then_the_trials_error(
+    tmp_path: Path,
+) -> None:
+    code, data = run(project(tmp_path, args="{ samples = 2 }"), trials=1)
+    assert code == 5
+    assert data["totals"]["error"] == 1
+
+
+def test_given_no_inspect_extra_when_an_inspect_case_runs_then_exit_2_names_the_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "inspect_ai" else real(name)
+    )
+    code, data = run(project(tmp_path), trials=1)
+    assert code == 2
+    assert "uv tool install 'evalratchet[inspect]'" in data["error"]
