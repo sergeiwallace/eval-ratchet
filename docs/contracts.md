@@ -389,6 +389,7 @@ Model section exactly; the engine adds `schema_version` to each.
   runs/<run_id>/artifacts/<case_id>/<trial>/   stdout, stderr, transcript, diff
   comparisons/<baseline>__<candidate>.json
   ledgers/<run_id>.json
+  admissions/<admission_id>/<label>/ each admission trial's stdout, stderr and transcript
   logs/<run_id>.jsonl                structured log events
 ```
 
@@ -443,6 +444,13 @@ evalratchet mcp                             serve the MCP tools over stdio (extr
 
 Every command takes `--config PATH` and `--json` (machine-readable output on stdout; logs go to
 stderr).
+
+A refused `admit` keeps every trial it ran. Its message lists one line per trial (outcome, exit
+code, the blocking graders that failed, and the stdout and stderr paths), and its `--json` error
+payload adds `admission_id` and `trials`: for each of `reference`, `null` and
+`adversarial-<id>`, its `outcome`, `exit_state`, `exit_code`, `detail`, `graders` (`type`,
+`passed`, `blocking`, `detail`) and `stdout_path` and `stderr_path` under
+`<records_dir>/admissions/<admission_id>/`.
 
 Exit codes, fixed:
 

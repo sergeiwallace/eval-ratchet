@@ -36,7 +36,7 @@ def invoke(fn: Callable[[], Outcome]) -> tuple[Outcome, bool]:
     try:
         return fn(), False
     except EvalratchetError as exc:
-        return _error(str(exc), exc.exit_code), True
+        return _error(str(exc), exc.exit_code, exc.details), True
     except NotImplementedError as exc:
         return _error(str(exc) or NOT_IMPLEMENTED, EXIT_INTERNAL), True
     except Exception as exc:  # contract: anything unexpected is exit 1
@@ -45,8 +45,8 @@ def invoke(fn: Callable[[], Outcome]) -> tuple[Outcome, bool]:
         telemetry.flush()
 
 
-def _error(message: str, code: int) -> Outcome:
-    return {"error": message, "exit_code": code}, message, code
+def _error(message: str, code: int, details: dict[str, Any] | None = None) -> Outcome:
+    return {"error": message, "exit_code": code, **(details or {})}, message, code
 
 
 def list_suites(cfg: Config) -> Outcome:

@@ -63,6 +63,9 @@ class Store:
     def ledger_path(self, round_id: str) -> Path:
         return self.root / "ledgers" / f"{_safe(round_id, 'round id')}.json"
 
+    def admission_dir(self, admission_id: str) -> Path:
+        return self.root / "admissions" / _safe(admission_id, "admission id")
+
     def log_path(self, run_id: str) -> Path:
         return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
 
