@@ -525,35 +525,42 @@ def record_refusal(
 ) -> None:
     """Record why a comparison was refused and withdraw any verdict it had before.
 
-    The pair's earlier comparison file is moved aside and a candidate state that comparison set
-    is returned to `complete`, so no keep or revert stands on a pair that now refuses.
+    The pair's earlier comparison is moved aside, and so is the comparison that kept or
+    reverted the candidate, read from its stored SuiteRun without trusting its records: a
+    `latest` request that refuses before it chose a baseline still withdraws that verdict. The
+    candidate's state returns to `complete`, so no keep or revert stands for a candidate that
+    now refuses, and each withdrawn pair gets the refusal as its standing record.
     """
     if not (_SAFE_ID.match(baseline_run_id) and _SAFE_ID.match(candidate_run_id)):
         return
-    cid = comparison_id(baseline_run_id, candidate_run_id)
-    details = exc.details or {}
-    refusal = ComparisonRefusal(
-        comparison_id=cid,
-        baseline_run_id=None if baseline_run_id == LATEST else baseline_run_id,
-        candidate_run_id=candidate_run_id,
-        error=str(exc),
-        exit_code=exc.exit_code,
-        differences=[str(d) for d in details.get("differences", [])],
-        refused_at=datetime.now(UTC),
-    )
-    store.write_json(store.refusal_path(cid), refusal)
-    previous = store.comparison_path(cid)
-    if previous.is_file():
-        previous.replace(previous.with_name(f"{cid}.superseded.json"))
+    cand = None
     if store.suite_run_path(candidate_run_id).is_file():
         try:
             cand = store.read_suite_run(candidate_run_id)
         except EvalratchetError:
-            return
-        if cand.comparison_id == cid and cand.state in ("kept", "reverted"):
-            store.write_suite_run(
-                cand.model_copy(update={"state": "complete", "comparison_id": None})
-            )
+            cand = None
+    decided = cand.comparison_id if cand and cand.state in ("kept", "reverted") else None
+    pairs = {comparison_id(baseline_run_id, candidate_run_id)}
+    if decided and _SAFE_ID.match(decided):
+        pairs.add(decided)
+    details = exc.details or {}
+    for cid in sorted(pairs):
+        base_id = cid.partition("__")[0]
+        refusal = ComparisonRefusal(
+            comparison_id=cid,
+            baseline_run_id=None if base_id == LATEST else base_id,
+            candidate_run_id=candidate_run_id,
+            error=str(exc),
+            exit_code=exc.exit_code,
+            differences=[str(d) for d in details.get("differences", [])],
+            refused_at=datetime.now(UTC),
+        )
+        store.write_json(store.refusal_path(cid), refusal)
+        previous = store.comparison_path(cid)
+        if previous.is_file():
+            previous.replace(previous.with_name(f"{cid}.superseded.json"))
+    if cand is not None and decided is not None:
+        store.write_suite_run(cand.model_copy(update={"state": "complete", "comparison_id": None}))
 
 
 SEVERITY = ("keep", "keep-with-waiver", "hold-for-confirmation", "waiver-pending", "revert")

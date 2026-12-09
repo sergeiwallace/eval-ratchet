@@ -208,6 +208,29 @@ def test_given_a_kept_comparison_when_the_pair_later_refuses_then_no_keep_verdic
     assert json.loads(superseded.read_text())["verdict"] == "keep"
 
 
+def test_given_a_candidate_kept_against_latest_when_its_chain_breaks_and_latest_is_compared_again_then_the_keep_is_withdrawn(
+    tmp_path: Path,
+) -> None:
+    cfg, store = compare_project(tmp_path)
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "ppp"}, arm="candidate", minute=5)
+    assert compare(cfg, "latest", "cand")[0] == 0
+    assert store.read_suite_run("cand").state == "kept"
+
+    path = store.records_path("cand")
+    path.write_text(path.read_text().replace('"outcome":"pass"', '"outcome":"fail"', 1))
+    code, data = compare(cfg, "latest", "cand")
+    assert code == 2
+    assert "payload digest changed" in data["error"]
+    run = store.read_suite_run("cand")
+    assert (run.state, run.comparison_id) == ("complete", None)
+    assert not store.comparison_path("base__cand").exists()
+    superseded = store.comparison_path("base__cand").with_name("base__cand.superseded.json")
+    assert json.loads(superseded.read_text())["verdict"] == "keep"
+    refusal = json.loads(store.refusal_path("base__cand").read_text())
+    assert "payload digest changed" in refusal["error"]
+
+
 def test_given_the_python_api_when_compare_runs_is_called_then_it_returns_the_comparison_the_store_holds(
     tmp_path: Path,
 ) -> None:
