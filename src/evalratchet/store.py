@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from evalratchet import signing
 from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import (
+    JudgeCalibration,
     ReachResult,
     RoundRecord,
     SuiteRun,
@@ -128,6 +129,24 @@ class Store:
             except ValidationError as exc:
                 raise ChainBroken(f"verdict {path.name} does not load: {exc}") from exc
         return [v for v in verdicts if v.diff_sha256 == diff_sha256]
+
+    def calibration_path(self, judge_id: str, label_set_sha256: str) -> Path:
+        folder = self.root / "calibrations" / _safe(judge_id, "judge id")
+        return folder / f"{_safe(label_set_sha256, 'label set digest')}.json"
+
+    def write_calibration(self, calibration: JudgeCalibration) -> Path:
+        path = self.calibration_path(calibration.judge_id, calibration.label_set_sha256)
+        return self.write_json(path, calibration)
+
+    def read_calibration(self, judge_id: str, label_set_sha256: str) -> JudgeCalibration | None:
+        """The judge's calibration on that label set, or None when it has none."""
+        path = self.calibration_path(judge_id, label_set_sha256)
+        if not path.is_file():
+            return None
+        try:
+            return JudgeCalibration.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise ChainBroken(f"calibration {path.name} does not load: {exc}") from exc
 
     def comparison_path(self, comparison_id: str) -> Path:
         return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.json"

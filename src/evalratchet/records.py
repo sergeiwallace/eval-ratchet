@@ -248,6 +248,10 @@ class GraderResult(Strict):
     judge_family: str | None = None
     pair_id: str | None = None
     presentation_order: int | None = None
+    # A model judge of the case author's family: its verdict is recorded and never blocks.
+    same_family: bool | None = None
+    # The digest a calibration label names this judged item by (criterion and responses).
+    item_sha256: Sha256 | None = None
 
 
 class RoundRecord(Record):

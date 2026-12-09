@@ -53,6 +53,7 @@ exit_code = "evalratchet.graders.deterministic:ExitCodeGrader"
 command = "evalratchet.graders.deterministic:CommandGrader"
 file_exists = "evalratchet.graders.deterministic:FileExistsGrader"
 regex = "evalratchet.graders.deterministic:RegexGrader"
+llm = "evalratchet.judges:JudgeGrader"
 
 [dependency-groups]
 dev = [

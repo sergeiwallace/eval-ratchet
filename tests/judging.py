@@ -79,12 +79,13 @@ class JudgedProject:
         extra: str = "",
         blocking: bool = True,
         reference: str = "the reply names nothing\n",
+        price_model: str = "j-1",
     ) -> None:
         self.root = tmp_path / "p"
         self.records = tmp_path / "rec"
         self.log = tmp_path / "judge-prompts.jsonl"
         args = (*fake_args, "--log", str(self.log))
-        text = budget_table(hard) + judge_table(*args, family=family) + extra
+        text = budget_table(hard, price_model) + judge_table(*args, family=family) + extra
         self.cfg = write_config(self.root, self.records, extra=text)
         prompt = self.root / "judges" / "reviewer.md"
         prompt.parent.mkdir(parents=True, exist_ok=True)

@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from evalratchet import plugins
+from evalratchet import judges, plugins
 from evalratchet.budget import Ledger
 from evalratchet.cases import (
     CANDIDATE_COMMIT,
@@ -109,6 +109,10 @@ def case_problems(cfg: Config, case: LoadedCase) -> list[str]:
                 problems.append(describe(f"grader {g.type!r} spec", exc))
             except (ValueError, re.error) as exc:
                 problems.append(f"grader {g.type!r} spec: {exc}")
+        named = g.spec.get("judge")
+        unknown = isinstance(named, str) and named not in cfg.judges.models
+        if g.type == judges.JUDGE_TYPE and unknown:
+            problems.append(f"grader 'llm' names {named!r}, which is not under [judges.models]")
         if g.blocking and getattr(grader, "deterministic", False):
             blocking_deterministic = True
     if not blocking_deterministic:
@@ -300,7 +304,8 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     round_id = f"admit-{case.case_id}-{stamp}-{secrets.token_hex(4)}"
     ledger = None
-    if runner.identity().spends:
+    judged = judges.check_round(cfg, [case.record], runner.identity().batch_trials)
+    if runner.identity().spends or judged:
         ledger = Ledger(store.ledger_path(round_id), cfg.budget, round_id)
     reasons: list[str] = []
     evidence: list[dict[str, Any]] = []

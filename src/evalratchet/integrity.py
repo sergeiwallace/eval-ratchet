@@ -71,8 +71,9 @@ def _sources(classes: list[Any]) -> list[Path]:
 
 def eval_assets(cfg: Config) -> list[Path]:
     """What a fix diff may not edit: the config, the case set with its fixtures, sealed cases and
-    anchors, each `seal.exclude_paths` entry, the grader plugins and `[integrity]` paths."""
-    paths = [cfg.path, cfg.cases_path, *cfg.integrity_paths]
+    anchors, the judges' prompt files and label set, each `seal.exclude_paths` entry, the
+    grader plugins and `[integrity]` paths."""
+    paths = [cfg.path, cfg.cases_path, *cfg.judge_paths, *cfg.integrity_paths]
     if cfg.repo_root is not None:
         paths += [(cfg.repo_root / rel).resolve() for rel in cfg.seal.exclude_paths]
     return paths + _sources(list(plugins.graders().values()))
