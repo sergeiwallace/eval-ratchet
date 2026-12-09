@@ -60,6 +60,9 @@ class Store:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    def ledger_path(self, round_id: str) -> Path:
+        return self.root / "ledgers" / f"{_safe(round_id, 'round id')}.json"
+
     def log_path(self, run_id: str) -> Path:
         return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
 

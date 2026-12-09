@@ -18,6 +18,12 @@ class RunnerIdentity:
     resource_limits: dict[str, Any]
     spends: bool = False
     per_trial_cap_usd: float | None = None
+    # A spending runner's worst case beyond its cap: overshoot_calls model calls, each at most
+    # these token counts, priced from [budget.pricing] for agent_model.
+    call_max_input_tokens: int | None = None
+    call_max_output_tokens: int | None = None
+    overshoot_calls: int = 1
+    plugin_arm: Literal["with", "without"] | None = None
 
 
 @dataclass(frozen=True)
@@ -49,8 +55,9 @@ class TrialResult:
     started_at: datetime
     ended_at: datetime
     tool_calls: list[str] = field(default_factory=list)
-    cost_usd: float = 0.0
+    cost_usd: float | None = 0.0  # None: a spending runner could not read what it spent
     usage: dict[str, Any] = field(default_factory=dict)
+    refusal: str | None = None  # set when the host, not the case, stopped the trial
 
 
 @runtime_checkable

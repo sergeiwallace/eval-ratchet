@@ -43,3 +43,15 @@ class SealRefused(Refusal):
 
 class ChainBroken(Refusal):
     pass
+
+
+class BudgetRefused(Refusal):
+    """A launch or call the budget ledger will not reserve: the round stops before it."""
+
+
+class BudgetExceeded(Refusal):
+    """A charge beyond its reservation, or usage that never resolved: the round fails."""
+
+
+class EnvironmentRefused(Refusal):
+    """The host could not run the trial (an expired credential, for example): not a failure."""
