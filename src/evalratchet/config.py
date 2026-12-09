@@ -30,6 +30,7 @@ class Suite(Section):
     trials: int = Field(default=3, ge=1)
     runner: str = "command"
     split: Literal["development", "sealed"] = "development"
+    blocking: bool = False
 
 
 class Seal(Section):
@@ -59,10 +60,17 @@ class Admission(Section):
     vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_VOCABULARY))
 
 
+class Price(Section):
+    input_usd_per_mtok: float = Field(ge=0)
+    output_usd_per_mtok: float = Field(ge=0)
+    cache_write_usd_per_mtok: float | None = Field(default=None, ge=0)
+
+
 class Budget(Section):
     soft_limit_usd: float | None = Field(default=None, ge=0)
     hard_limit_usd: float | None = Field(default=None, ge=0)
     limit_source: str = ""
+    pricing: dict[str, Price] = Field(default_factory=dict)
 
 
 class Compare(Section):

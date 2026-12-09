@@ -20,6 +20,8 @@ jobs:
         run: |
           git config --global user.name "evalratchet-ci"
           git config --global user.email "ci@example.invalid"
+      - name: Install bubblewrap for the agent-trial sandbox tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
       - run: uv sync --all-extras
       - run: uv run ruff format --check src tests scripts
       - run: uv run ruff check src tests scripts

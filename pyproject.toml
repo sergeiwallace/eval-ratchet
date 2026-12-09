@@ -39,6 +39,8 @@ evalratchet = "evalratchet.cli:main"
 
 [project.entry-points."evalratchet.runners"]
 command = "evalratchet.runners.command:CommandRunner"
+claude-cli = "evalratchet.runners.claude_cli:ClaudeCliRunner"
+claude-plugin = "evalratchet.runners.claude_plugin:ClaudePluginRunner"
 
 [project.entry-points."evalratchet.graders"]
 exit_code = "evalratchet.graders.deterministic:ExitCodeGrader"

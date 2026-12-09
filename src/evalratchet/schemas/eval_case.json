@@ -167,6 +167,31 @@
       "title": "Origin",
       "type": "object"
     },
+    "PluginSpec": {
+      "additionalProperties": false,
+      "description": "A `claude-plugin` case: where the plugin sits in the clone and the runner's own graders.",
+      "properties": {
+        "graders": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "minItems": 1,
+          "title": "Graders",
+          "type": "array"
+        },
+        "path": {
+          "default": ".",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "graders"
+      ],
+      "title": "PluginSpec",
+      "type": "object"
+    },
     "TaskValidityReview": {
       "additionalProperties": false,
       "properties": {
@@ -352,6 +377,17 @@
     },
     "origin": {
       "$ref": "#/$defs/Origin"
+    },
+    "plugin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PluginSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "prompt": {
       "title": "Prompt",

@@ -18,6 +18,7 @@ from evalratchet.records import (
     EvalCase,
     GraderSpec,
     Origin,
+    PluginSpec,
     Validation,
     Workspace,
     canonical_json,
@@ -47,6 +48,7 @@ class CaseFile(BaseModel):
     grants: list[str] = Field(default_factory=list)
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
+    plugin: PluginSpec | None = None
     vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 
@@ -130,6 +132,12 @@ def load_case(case_dir: Path, suite: Suite) -> LoadedCase:
                 raise CaseError(f"{case_dir}: command.stdin_file {cmd.stdin_file!r} not found")
         if cmd.cwd is not None and (Path(cmd.cwd).is_absolute() or ".." in Path(cmd.cwd).parts):
             raise CaseError(f"{case_dir}: command.cwd {cmd.cwd!r} must stay inside the clone")
+    if parsed.plugin is not None:
+        rel = Path(parsed.plugin.path)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise CaseError(
+                f"{case_dir}: plugin.path {parsed.plugin.path!r} must stay in the clone"
+            )
     try:
         record = EvalCase(
             case_id=parsed.case_id,
@@ -146,6 +154,7 @@ def load_case(case_dir: Path, suite: Suite) -> LoadedCase:
             grants=parsed.grants,
             graders=parsed.graders,
             command=parsed.command,
+            plugin=parsed.plugin,
             vocabulary_exempt=parsed.vocabulary_exempt,
             validation=parsed.validation,
         )

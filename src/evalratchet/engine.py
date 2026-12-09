@@ -19,9 +19,18 @@ from typing import Any
 from pydantic import ValidationError
 
 from evalratchet import plugins, telemetry
+from evalratchet.budget import Ledger, require_limits, trial_reservation_usd
 from evalratchet.cases import CANDIDATE_COMMIT, SELF_REPO, LoadedCase, case_set_sha256, load_suite
 from evalratchet.config import Config
-from evalratchet.errors import ConfigError, Refusal, SealRefused, describe
+from evalratchet.errors import (
+    BudgetExceeded,
+    BudgetRefused,
+    ConfigError,
+    EnvironmentRefused,
+    Refusal,
+    SealRefused,
+    describe,
+)
 from evalratchet.logging import bind_contextvars, get_logger, unbind_contextvars
 from evalratchet.protocols import Runner, RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import (
@@ -55,6 +64,7 @@ class TrialOutcome:
     commit: str | None
     detail: str = ""
     admission: AdmissionReading | None = None
+    stop: Refusal | None = None
 
 
 def build_runner(cfg: Config, name: str) -> Runner:
@@ -162,44 +172,98 @@ def execute_trial(
     harness_commit: str | None,
     overlay: Path | None = None,
     model: str | None = None,
+    ledger: Ledger | None = None,
 ) -> TrialOutcome:
-    """Admit, seal, run and grade one trial. Refusals become an `error` outcome."""
-    log = get_logger()
-    reading: AdmissionReading | None = None
+    """Reserve, admit, seal, run and grade one trial. Refusals become an `error` outcome.
+
+    A spending runner's trial launches only after the ledger reserved it: a refused reservation
+    raises BudgetRefused before anything starts. The outcome's `stop` carries what must end the
+    round once the caller has recorded the trial: an overshoot, unresolved usage, or a host
+    refusal such as an expired credential.
+    """
+    identity = runner.identity()
+    entry_id = f"{spec.case_id}--{spec.trial}--{uuid.uuid4().hex[:8]}"
+    if identity.spends:
+        if ledger is None:
+            raise BudgetRefused(f"runner for {spec.case_id} can spend money and has no ledger")
+        ledger.reserve_trial(entry_id, identity)
+    readings: list[AdmissionReading | None] = []
+    stop: Refusal | None = None
+    result: TrialResult | None = None
+    commit: str | None = None
+    grades: list[GraderResult] = []
+    detail = ""
     try:
-        reading = read_admission(cfg)
-        if reading is not None and reading.exit_code == HOLD:
-            log.info("admission.hold", detail="trials run one at a time")
-        elif reading is not None and reading.exit_code != ADMIT:
-            raise SealRefused(f"admission command refused the trial (exit {reading.exit_code})")
-        with (
-            workspace_source(cfg, case, harness_commit) as (source, commit),
-            sealed_clone(
-                source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
-            ) as clone,
-        ):
-            if overlay is not None:
-                shutil.copytree(
-                    overlay,
-                    clone.path,
-                    dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns(OVERLAY_IGNORE),
-                )
-            env = tuple(case.record.command.env) if case.record.command else ()
-            ws = TrialWorkspace(
-                path=clone.path,
-                artifacts_dir=artifacts_dir,
-                env=env,
-                commit=commit,
-                home=clone.home,
-                case_dir=case.case_dir,
-            )
-            with telemetry.trial_span(case.case_id, spec.trial, model):
-                result = runner.run_trial(case.record, ws, spec)
-                grades = _grade(case, result, ws) if result.exit_state == "completed" else []
+        result, commit, grades = _run_sealed(
+            cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings
+        )
     except Refusal as exc:
-        return TrialOutcome("error", [], None, None, detail=str(exc)[:300], admission=reading)
-    return TrialOutcome(decide(result, grades), grades, result, commit, admission=reading)
+        detail = str(exc)[:300]
+        if isinstance(exc, EnvironmentRefused):
+            stop = exc
+    reading = readings[0] if readings else None
+    if identity.spends and ledger is not None:
+        try:
+            ledger.settle(entry_id, result.cost_usd if result is not None else 0.0)
+        except BudgetExceeded as exc:
+            stop = exc
+    if result is None:
+        return TrialOutcome("error", [], None, None, detail=detail, admission=reading, stop=stop)
+    if result.refusal:
+        refused = EnvironmentRefused(f"{spec.case_id} trial {spec.trial}: {result.refusal}")
+        return TrialOutcome(
+            "error", [], result, commit, str(refused)[:300], reading, stop or refused
+        )
+    return TrialOutcome(
+        decide(result, grades), grades, result, commit, admission=reading, stop=stop
+    )
+
+
+def _run_sealed(
+    cfg: Config,
+    case: LoadedCase,
+    runner: Runner,
+    spec: TrialSpec,
+    artifacts_dir: Path,
+    harness_commit: str | None,
+    overlay: Path | None,
+    model: str | None,
+    readings: list[AdmissionReading | None],
+) -> tuple[TrialResult, str, list[GraderResult]]:
+    log = get_logger()
+    reading = read_admission(cfg)
+    readings.append(reading)
+    if reading is not None and reading.exit_code == HOLD:
+        log.info("admission.hold", detail="trials run one at a time")
+    elif reading is not None and reading.exit_code != ADMIT:
+        raise SealRefused(f"admission command refused the trial (exit {reading.exit_code})")
+    with (
+        workspace_source(cfg, case, harness_commit) as (source, commit),
+        sealed_clone(
+            source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
+        ) as clone,
+    ):
+        if overlay is not None:
+            shutil.copytree(
+                overlay,
+                clone.path,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(OVERLAY_IGNORE),
+            )
+        env = tuple(case.record.command.env) if case.record.command else ()
+        ws = TrialWorkspace(
+            path=clone.path,
+            artifacts_dir=artifacts_dir,
+            env=env,
+            commit=commit,
+            home=clone.home,
+            case_dir=case.case_dir,
+        )
+        with telemetry.trial_span(case.case_id, spec.trial, model):
+            result = runner.run_trial(case.record, ws, spec)
+            gradable = result.exit_state == "completed" and not result.refusal
+            grades = _grade(case, result, ws) if gradable else []
+    return result, commit, grades
 
 
 def comparability_key(
@@ -290,8 +354,17 @@ def run_suite(
         if case.runner not in runners:
             runners[case.runner] = build_runner(cfg, case.runner)
             identities[case.runner] = runners[case.runner].identity()
-    if any(i.spends for i in identities.values()) and not cfg.budget.limit_source:
-        raise Refusal("a runner in this suite can spend money and budget.limit_source is empty")
+    spending = [i for i in identities.values() if i.spends]
+    if spending:
+        require_limits(cfg.budget)
+        for identity in spending:
+            trial_reservation_usd(cfg.budget, identity)
+    if suite_cfg.blocking and any(i.spends and i.per_trial_cap_usd is None for i in spending):
+        raise Refusal(
+            f"suite {suite!r} is blocking and includes a runner with no per-trial cost cap; "
+            "run it in an advisory suite"
+        )
+    plugin_arms = {i.plugin_arm for i in identities.values()}
 
     k = trials or suite_cfg.trials
     if k < 1:
@@ -324,10 +397,12 @@ def run_suite(
         trial_count=k,
         member_record_ids=[],
         normalized_key_sha256=normalized_key(keys, candidate_dimension),
+        plugin_arm=plugin_arms.pop() if len(plugin_arms) == 1 else None,
         state="running",
         started_at=started,
     )
     store.write_suite_run(run)
+    ledger = Ledger(store.ledger_path(run_id), cfg.budget, run_id) if spending else None
     open_run_log(store.log_path(run_id))
     bind_contextvars(run_id=run_id)
     log = get_logger()
@@ -351,14 +426,18 @@ def run_suite(
                     store.artifacts_dir(run_id, case.case_id, t),
                     harness_commit,
                     model=identity.agent_model,
+                    ledger=ledger,
                 )
-                record = store.append_record(
-                    run_id,
-                    _record_fields(run, case, spec, out, keys[case.case_id], identity.spends),
-                )
-                members.append(record.record_id)
-                written.append(record)
+                if not isinstance(out.stop, EnvironmentRefused):
+                    record = store.append_record(
+                        run_id,
+                        _record_fields(run, case, spec, out, keys[case.case_id], identity),
+                    )
+                    members.append(record.record_id)
+                    written.append(record)
                 log.info("trial.finished", outcome=out.outcome, detail=out.detail or None)
+                if out.stop is not None:
+                    raise out.stop
             unbind_contextvars("case_id", "trial")
             run = run.model_copy(
                 update={
@@ -389,7 +468,7 @@ def _record_fields(
     spec: TrialSpec,
     out: TrialOutcome,
     key: dict[str, Any],
-    spends: bool,
+    identity: RunnerIdentity,
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
     result = out.result
@@ -398,7 +477,7 @@ def _record_fields(
     return {
         "record_id": f"{spec.case_id}--{spec.trial}--{uuid.uuid4().hex[:8]}",
         "arm": run.arm,
-        "plugin_arm": run.plugin_arm,
+        "plugin_arm": identity.plugin_arm,
         "case_id": spec.case_id,
         "trial": spec.trial,
         "invocation_id": uuid.uuid4().hex,
@@ -418,7 +497,7 @@ def _record_fields(
         "outcome": out.outcome,
         "grader_results": [g.model_dump() for g in out.grader_results],
         "trace_ref": f"runs/{run.run_id}/artifacts/{spec.case_id}/{spec.trial}",
-        "cost_usd": (result.cost_usd if result else 0.0) if spends else None,
+        "cost_usd": (result.cost_usd if result else 0.0) if identity.spends else None,
         "wall_seconds": (result.ended_at - result.started_at).total_seconds() if result else 0.0,
         "admission": out.admission.model_dump() if out.admission else None,
         "started_at": started,

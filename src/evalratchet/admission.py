@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import tempfile
 import tomllib
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from evalratchet import plugins
+from evalratchet.budget import Ledger
 from evalratchet.cases import (
     CANDIDATE_COMMIT,
     CASE_FILE,
@@ -34,6 +36,7 @@ from evalratchet.engine import build_runner
 from evalratchet.errors import AdmissionRefused, CaseError, ConfigError, Refusal, describe
 from evalratchet.protocols import TrialSpec
 from evalratchet.records import AdversarialResult, EvalCase, TaskValidityReview, Validation
+from evalratchet.store import Store
 from evalratchet.vocabulary import vocabulary_hits
 
 REFERENCE_DIR = "reference"
@@ -248,6 +251,11 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
         review = case.record.validation.task_validity_review
     runner = build_runner(cfg, case.runner)
     harness_commit = resolve_harness_commit(cfg, None)
+    ledger = None
+    if runner.identity().spends:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        round_id = f"admit-{case.case_id}-{stamp}-{secrets.token_hex(4)}"
+        ledger = Ledger(Store(cfg.records_dir()).ledger_path(round_id), cfg.budget, round_id)
     reasons: list[str] = []
 
     with tempfile.TemporaryDirectory(prefix="evalratchet-admit-") as tmp:
@@ -256,7 +264,12 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
             artifacts = Path(tmp) / label
             artifacts.mkdir(parents=True)
             spec = TrialSpec(f"admit-{case.case_id}", case.case_id, 1, 0, 0)
-            return execute_trial(cfg, case, runner, spec, artifacts, harness_commit, overlay)
+            out = execute_trial(
+                cfg, case, runner, spec, artifacts, harness_commit, overlay, ledger=ledger
+            )
+            if out.stop is not None:
+                raise out.stop
+            return out
 
         ref = trial("reference", reference)
         reference_passes = ref.outcome == "pass"

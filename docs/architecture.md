@@ -26,7 +26,12 @@ flowchart LR
 3. Before each trial the engine runs the admission command (a host's load check, for example),
    checks free space, reserves the trial's budget cap, and builds a sealed workspace: a fresh
    clone of one pinned commit with no other refs and the eval assets removed.
-4. The runner adapter runs the trial and returns paths to its output, never the content.
+4. The runner adapter runs the trial and returns paths to its output, never the content. An
+   agent runner starts the agent inside a bubblewrap sandbox holding only the clone, a fresh
+   `HOME` and declared read-only paths, and routes every shell the agent starts through a second
+   bwrap layer that cannot read the model credential the agent process holds. When usage arrives
+   the ledger replaces the reservation with the actual cost; an overshoot or a cost it cannot
+   read fails the round.
 5. Graders decide the outcome. Deterministic graders can block; model judges stay advisory until
    a calibration policy allows them to block.
 6. The runner-owned writer appends one record per trial to an append-only, hash-chained file
@@ -41,7 +46,7 @@ flowchart LR
 |---|---|---|
 | Trial execution for agents | Inspect AI (with Inspect SWE's Claude Code and Codex agents), Claude Code's `claude plugin eval`, headless agent CLIs | Thin adapters only |
 | Deterministic trials | Python `subprocess` | The `command` runner |
-| Sandboxing | git (single-commit clones), bubblewrap | Orchestration of the two and the negative probes |
+| Sandboxing | git (single-commit clones), bubblewrap, Claude Code's `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` | Orchestration: the trial sandbox around the agent, the shell guard around its shells, the negative probes |
 | Records and schemas | pydantic v2, JSON Schema | The record fields, the hash chain |
 | CLI | typer | Commands and exit codes |
 | MCP server | the official `mcp` Python SDK (FastMCP) | Tool wrappers over the Python API |
