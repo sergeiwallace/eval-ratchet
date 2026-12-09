@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import RoundRecord, SuiteRun, canonical_json, record_digest, sha256_text
@@ -69,13 +69,41 @@ class Store:
     def log_path(self, run_id: str) -> Path:
         return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
 
-    def write_suite_run(self, run: SuiteRun) -> Path:
-        path = self.suite_run_path(run.run_id)
+    def comparison_path(self, comparison_id: str) -> Path:
+        return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.json"
+
+    def refusal_path(self, comparison_id: str) -> Path:
+        return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.refused.json"
+
+    def waiver_dir(self, comparison_id: str) -> Path:
+        return self.root / "waivers" / _safe(comparison_id, "comparison id")
+
+    def run_ids(self) -> list[str]:
+        runs = self.root / "runs"
+        if not runs.is_dir():
+            return []
+        return sorted(p.name for p in runs.iterdir() if (p / "suite_run.json").is_file())
+
+    def comparison_ids(self) -> list[str]:
+        folder = self.root / "comparisons"
+        if not folder.is_dir():
+            return []
+        side_files = (".refused.json", ".superseded.json")
+        return sorted(
+            p.name.removesuffix(".json")
+            for p in folder.glob("*.json")
+            if not p.name.endswith(side_files)
+        )
+
+    def write_json(self, path: Path, model: BaseModel) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(run.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        tmp.write_text(model.model_dump_json(indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, path)
         return path
+
+    def write_suite_run(self, run: SuiteRun) -> Path:
+        return self.write_json(self.suite_run_path(run.run_id), run)
 
     def read_suite_run(self, run_id: str) -> SuiteRun:
         path = self.suite_run_path(run_id)

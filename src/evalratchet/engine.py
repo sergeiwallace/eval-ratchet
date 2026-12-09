@@ -672,7 +672,3 @@ def verify_run(cfg: Config, run_id: str) -> dict[str, Any]:
         "state": result.state,
         "chain": "ok",
     }
-
-
-def compare_runs(cfg: Config, baseline_run_id: str, candidate_run_id: str) -> Any:
-    raise NotImplementedError("compare is not implemented in this version")

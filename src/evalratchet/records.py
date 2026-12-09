@@ -21,6 +21,8 @@ from pydantic import (
     model_validator,
 )
 
+from evalratchet.errors import Refusal
+
 SCHEMA_VERSION = 1
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 DETAIL_MAX = 500
@@ -279,12 +281,19 @@ class RoundRecord(Record):
 # Comparison -----------------------------------------------------------------------------------
 
 
-class CaseCounts(Strict):
-    case_id: str
+class ArmCounts(Strict):
     baseline_passes: int = Field(ge=0)
     baseline_trials: int = Field(ge=0)
     candidate_passes: int = Field(ge=0)
     candidate_trials: int = Field(ge=0)
+
+
+class CaseCounts(ArmCounts):
+    case_id: str
+    # For a regression or improvement: `suspected` from the discovery round, then `confirmed`
+    # or `not-confirmed` by the fresh confirmation run, whose counts are in `confirmation`.
+    status: Literal["suspected", "confirmed", "not-confirmed"] | None = None
+    confirmation: ArmCounts | None = None
 
 
 class Comparison(Record):
@@ -316,6 +325,12 @@ class Comparison(Record):
     review_outcome: Literal["upheld", "overturned", "unreviewed"] | None = None
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
+    comparison_id: str | None = None
+    split: Literal["development", "sealed"] | None = None
+    compared_at: datetime | None = None
+    # What stopped a launch this comparison asked for (a refused confirmation run, say); the
+    # verdict stands on what was recorded before it.
+    refusals: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _non_promotable(self) -> Comparison:
@@ -324,14 +339,37 @@ class Comparison(Record):
         return self
 
 
-class PromotionRefused(Exception):
+class ComparisonRefusal(Record):
+    """A comparison `compare` refused: no verdict exists for the pair while this stands."""
+
+    comparison_id: str
+    baseline_run_id: str | None
+    candidate_run_id: str
+    error: str
+    exit_code: int
+    differences: list[str] = Field(default_factory=list)
+    refused_at: datetime
+
+
+class PromotionRefused(Refusal):
     pass
 
 
-def require_promotable(comparison: Comparison) -> None:
-    """Raise PromotionRefused unless the comparison may promote its candidate."""
-    if comparison.verdict in NON_PROMOTABLE_VERDICTS or not comparison.promotable:
-        raise PromotionRefused(f"verdict {comparison.verdict!r} does not allow promotion")
+def require_promotable(*comparisons: Comparison) -> None:
+    """Raise PromotionRefused unless every comparison of one candidate allows promotion.
+
+    Pass all of them: the development split's and the sealed split's. A confirmed regression on
+    either makes its comparison non-promotable, whatever the other one says.
+    """
+    if not comparisons:
+        raise PromotionRefused("no comparison given")
+    for comparison in comparisons:
+        if comparison.verdict in NON_PROMOTABLE_VERDICTS or not comparison.promotable:
+            where = f" on the {comparison.split} split" if comparison.split else ""
+            raise PromotionRefused(
+                f"comparison {comparison.comparison_id or comparison.candidate_run_id}{where}: "
+                f"verdict {comparison.verdict!r} does not allow promotion"
+            )
 
 
 # WaiverRecord, BudgetLedger, JudgeCalibration -------------------------------------------------
@@ -391,6 +429,7 @@ RECORDS: dict[str, type[Record]] = {
     "suite_run": SuiteRun,
     "round_record": RoundRecord,
     "comparison": Comparison,
+    "comparison_refusal": ComparisonRefusal,
     "waiver_record": WaiverRecord,
     "budget_ledger": BudgetLedger,
     "judge_calibration": JudgeCalibration,

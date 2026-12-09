@@ -89,12 +89,16 @@ def build_server(config: Path | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "Compare two runs case by case. Not implemented in this version: it returns a "
-            "not-implemented error until the comparison phase lands."
+            "Keep or revert: compare a candidate run with its baseline case by case and return "
+            "the Comparison, as `compare --json` prints. baseline_run_id may be `latest`. "
+            "confirm launches the fresh confirmation run of both arms a suspected regression "
+            "needs. A key mismatch is an error naming each difference."
         )
     )
-    def compare(baseline_run_id: str, candidate_run_id: str) -> CallToolResult:
-        return _result(lambda: commands.compare(load(), baseline_run_id, candidate_run_id))
+    def compare(
+        baseline_run_id: str, candidate_run_id: str, confirm: bool = False
+    ) -> CallToolResult:
+        return _result(lambda: commands.compare(load(), baseline_run_id, candidate_run_id, confirm))
 
     @server.tool(description="Recompute a run's hash chain; an error names the first break.")
     def verify(run_id: str) -> CallToolResult:

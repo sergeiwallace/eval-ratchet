@@ -1,5 +1,38 @@
 {
   "$defs": {
+    "ArmCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_passes": {
+          "minimum": 0,
+          "title": "Baseline Passes",
+          "type": "integer"
+        },
+        "baseline_trials": {
+          "minimum": 0,
+          "title": "Baseline Trials",
+          "type": "integer"
+        },
+        "candidate_passes": {
+          "minimum": 0,
+          "title": "Candidate Passes",
+          "type": "integer"
+        },
+        "candidate_trials": {
+          "minimum": 0,
+          "title": "Candidate Trials",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "baseline_passes",
+        "baseline_trials",
+        "candidate_passes",
+        "candidate_trials"
+      ],
+      "title": "ArmCounts",
+      "type": "object"
+    },
     "CaseCounts": {
       "additionalProperties": false,
       "properties": {
@@ -26,14 +59,42 @@
         "case_id": {
           "title": "Case Id",
           "type": "string"
+        },
+        "confirmation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArmCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "suspected",
+                "confirmed",
+                "not-confirmed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
         }
       },
       "required": [
-        "case_id",
         "baseline_passes",
         "baseline_trials",
         "candidate_passes",
-        "candidate_trials"
+        "candidate_trials",
+        "case_id"
       ],
       "title": "CaseCounts",
       "type": "object"
@@ -74,6 +135,31 @@
       "title": "Changed Not Decisive",
       "type": "array"
     },
+    "compared_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Compared At"
+    },
+    "comparison_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Comparison Id"
+    },
     "confirmation_run_ids": {
       "items": {
         "type": "string"
@@ -98,6 +184,13 @@
     "promotable": {
       "title": "Promotable",
       "type": "boolean"
+    },
+    "refusals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Refusals",
+      "type": "array"
     },
     "regressions": {
       "items": {
@@ -153,6 +246,22 @@
       "default": 1,
       "title": "Schema Version",
       "type": "integer"
+    },
+    "split": {
+      "anyOf": [
+        {
+          "enum": [
+            "development",
+            "sealed"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Split"
     },
     "unchanged": {
       "items": {

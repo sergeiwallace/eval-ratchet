@@ -61,3 +61,8 @@ class BudgetExceeded(Refusal):
 
 class EnvironmentRefused(Refusal):
     """The host could not run the trial (an expired credential, for example): not a failure."""
+
+
+class KeyMismatch(Refusal):
+    """Runs that differ outside their declared candidate dimension, or whose membership is
+    missing or duplicated: `compare` refuses and names each difference."""

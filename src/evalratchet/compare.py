@@ -1,0 +1,351 @@
+"""Keep or revert: a candidate run against its baseline, case by case (design D-7, Phase 2).
+
+The comparator refuses two runs unless their suite, split, case set, trial count and plugin arm
+are equal, every case's comparability key is equal outside the candidate's one declared
+dimension, and that dimension does differ. Each run's membership must be unique and complete:
+one record per case and trial. The baseline is the most recent kept run with the same suite,
+case-set hash, trial count and normalized key; `latest` selects it, and a named baseline that is
+not it is refused.
+
+A case that passed every baseline trial and not every candidate trial is a suspected regression,
+and the reverse a suspected improvement. A case whose pass count moved otherwise is changed, not
+decisive, and stays out of the verdict. A suspected regression holds the verdict until a refusal
+or a written verdict replaces it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from evalratchet.config import Config
+from evalratchet.engine import key_differences, normalized_key
+from evalratchet.errors import EvalratchetError, KeyMismatch, Refusal
+from evalratchet.records import (
+    CaseCounts,
+    Comparison,
+    ComparisonRefusal,
+    RoundRecord,
+    SuiteRun,
+    canonical_json,
+)
+from evalratchet.store import Store
+
+LATEST = "latest"
+VERDICT_EXIT = {
+    "keep": 0,
+    "keep-with-waiver": 0,
+    "hold-for-confirmation": 3,
+    "waiver-pending": 3,
+    "revert": 4,
+}
+RUN_STATE = {"keep": "kept", "keep-with-waiver": "kept", "revert": "reverted"}
+RUN_FIELDS = ("suite", "split", "case_set_sha256", "trial_count", "plugin_arm")
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+@dataclass(frozen=True)
+class Arm:
+    """A finished run whose records join uniquely by case and trial."""
+
+    run: SuiteRun
+    by_case: dict[str, list[RoundRecord]]
+    keys: dict[str, dict[str, Any]]
+
+    def passes(self, case_id: str) -> int:
+        return sum(1 for r in self.by_case[case_id] if r.outcome == "pass")
+
+    def trials(self, case_id: str) -> int:
+        return len(self.by_case[case_id])
+
+
+def comparison_id(baseline_run_id: str, candidate_run_id: str) -> str:
+    return f"{baseline_run_id}__{candidate_run_id}"
+
+
+def load_arm(store: Store, run_id: str, role: str) -> Arm:
+    """Load a finished run, verify its chain, and join its records by case and trial."""
+    run = store.read_suite_run(run_id)
+    if run.state in ("running", "invalid"):
+        raise Refusal(f"{role} run {run_id} is {run.state}; only a finished run is compared")
+    store.verify(run_id)
+    by_case: dict[str, list[RoundRecord]] = defaultdict(list)
+    for rec in store.read_records(run_id):
+        by_case[rec.case_id].append(rec)
+    problems: list[str] = []
+    keys: dict[str, dict[str, Any]] = {}
+    expected = set(range(1, run.trial_count + 1))
+    for case_id, recs in sorted(by_case.items()):
+        trials = Counter(r.trial for r in recs)
+        duplicated = sorted(t for t, n in trials.items() if n > 1)
+        missing = sorted(expected - set(trials))
+        extra = sorted(set(trials) - expected)
+        if duplicated:
+            problems.append(f"{role} {case_id}: trial(s) {duplicated} recorded more than once")
+        if missing:
+            problems.append(f"{role} {case_id}: trial(s) {missing} missing")
+        if extra:
+            problems.append(f"{role} {case_id}: trial(s) {extra} beyond the run's trial count")
+        distinct = {canonical_json(r.comparability_key.model_dump(mode="json")) for r in recs}
+        if len(distinct) > 1:
+            problems.append(f"{role} {case_id}: its trials carry different comparability keys")
+        keys[case_id] = recs[0].comparability_key.model_dump(mode="json")
+    if not by_case:
+        problems.append(f"{role} run {run_id} has no records")
+    if problems:
+        raise KeyMismatch(
+            f"{role} run {run_id}: membership is not one record per case and trial: "
+            + "; ".join(problems),
+            details={"differences": problems},
+        )
+    ordered = {c: sorted(rs, key=lambda r: r.trial) for c, rs in sorted(by_case.items())}
+    return Arm(run=run, by_case=ordered, keys=keys)
+
+
+def differences(base: Arm, cand: Arm) -> tuple[list[str], list[str]]:
+    """Return (problems, key fields that differ). Any problem refuses the comparison."""
+    dim = cand.run.candidate_dimension
+    problems: list[str] = []
+    if cand.run.arm != "candidate" or dim is None:
+        problems.append(f"run {cand.run.run_id} is not a candidate-arm run")
+    for name in RUN_FIELDS:
+        b, c = getattr(base.run, name), getattr(cand.run, name)
+        if b != c:
+            problems.append(f"{name}: baseline {b!r}, candidate {c!r}")
+    only_base = sorted(set(base.keys) - set(cand.keys))
+    only_cand = sorted(set(cand.keys) - set(base.keys))
+    if only_base:
+        problems.append(f"case(s) only in the baseline: {', '.join(only_base)}")
+    if only_cand:
+        problems.append(f"case(s) only in the candidate: {', '.join(only_cand)}")
+    differing: set[str] = set()
+    outside: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    for case_id in sorted(set(base.keys) & set(cand.keys)):
+        b_key, c_key = base.keys[case_id], cand.keys[case_id]
+        for field in key_differences(b_key, c_key):
+            differing.add(field)
+            if field != dim:
+                pair = (field, repr(b_key.get(field)), repr(c_key.get(field)))
+                outside[pair].append(case_id)
+    for (field, b, c), cases in sorted(outside.items()):
+        problems.append(
+            f"{field} differs outside the candidate dimension: baseline {b}, candidate {c} "
+            f"(case(s) {', '.join(cases)})"
+        )
+    if dim is not None and dim not in differing and not problems:
+        problems.append(f"the runs do not differ in their candidate dimension {dim!r}")
+    return problems, sorted(differing)
+
+
+def _eligible(run: SuiteRun, cand: SuiteRun) -> bool:
+    """A kept run, or a complete baseline-arm round, of the candidate's own shape, finished
+    before the candidate started."""
+    if run.run_id == cand.run_id or run.purpose != "round":
+        return False
+    if not (run.state == "kept" or (run.arm == "baseline" and run.state == "complete")):
+        return False
+    if (run.ended_at or run.started_at) > cand.started_at:
+        return False
+    return all(getattr(run, n) == getattr(cand, n) for n in RUN_FIELDS)
+
+
+def _recency(run: SuiteRun) -> tuple[datetime, str]:
+    return (run.ended_at or run.started_at, run.run_id)
+
+
+def eligible_baselines(store: Store, cand: Arm) -> list[SuiteRun]:
+    """Every run that may be the candidate's baseline, most recent first."""
+    dim = cand.run.candidate_dimension
+    want = normalized_key(cand.keys, dim)
+    found: list[SuiteRun] = []
+    for run_id in store.run_ids():
+        try:
+            run = store.read_suite_run(run_id)
+        except EvalratchetError:
+            continue
+        if not _eligible(run, cand.run):
+            continue
+        keys = {
+            r.case_id: r.comparability_key.model_dump(mode="json")
+            for r in store.read_records(run_id)
+        }
+        if normalized_key(keys, dim) == want:
+            found.append(run)
+    return sorted(found, key=_recency, reverse=True)
+
+
+def select_baseline(store: Store, cand: Arm, requested: str) -> Arm:
+    """The most recent kept baseline; a named one is refused unless it is that run."""
+    eligible = eligible_baselines(store, cand)
+    if requested == LATEST:
+        if not eligible:
+            raise Refusal(
+                f"no kept baseline for {cand.run.run_id}: none has its suite, case set, trial "
+                "count and normalized key"
+            )
+        return load_arm(store, eligible[0].run_id, "baseline")
+    base = load_arm(store, requested, "baseline")
+    problems, _ = differences(base, cand)
+    if problems:
+        raise KeyMismatch(
+            "the runs are not comparable: " + "; ".join(problems),
+            details={"differences": problems},
+        )
+    if not _eligible(base.run, cand.run):
+        raise Refusal(
+            f"baseline {requested} is a {base.run.state} {base.run.arm}-arm "
+            f"{base.run.purpose} run; a baseline is a kept run or a complete baseline round"
+        )
+    if eligible and eligible[0].run_id != requested:
+        raise Refusal(
+            f"{eligible[0].run_id} is a more recent kept baseline than {requested}; "
+            "compare against it, or pass latest"
+        )
+    return base
+
+
+def counts(base: Arm, cand: Arm, case_id: str, **extra: Any) -> CaseCounts:
+    return CaseCounts(
+        case_id=case_id,
+        baseline_passes=base.passes(case_id),
+        baseline_trials=base.trials(case_id),
+        candidate_passes=cand.passes(case_id),
+        candidate_trials=cand.trials(case_id),
+        **extra,
+    )
+
+
+def classify(base: Arm, cand: Arm) -> dict[str, list[CaseCounts]]:
+    """The four lists. Regressions and improvements start as suspected."""
+    lists: dict[str, list[CaseCounts]] = {
+        "regressions": [],
+        "improvements": [],
+        "unchanged": [],
+        "changed_not_decisive": [],
+    }
+    for case_id in sorted(base.by_case):
+        bp, bk = base.passes(case_id), base.trials(case_id)
+        cp, ck = cand.passes(case_id), cand.trials(case_id)
+        if bp == bk and cp < ck:
+            lists["regressions"].append(counts(base, cand, case_id, status="suspected"))
+        elif cp == ck and bp < bk:
+            lists["improvements"].append(counts(base, cand, case_id, status="suspected"))
+        elif bp == cp:
+            lists["unchanged"].append(counts(base, cand, case_id))
+        else:
+            lists["changed_not_decisive"].append(counts(base, cand, case_id))
+    return lists
+
+
+def decide(lists: dict[str, list[CaseCounts]]) -> tuple[str, bool]:
+    """(verdict, promotable) from the lists."""
+    if any(c.status == "suspected" for c in lists["regressions"]):
+        return "hold-for-confirmation", False
+    return "keep", True
+
+
+def _carry_review(store: Store, cid: str) -> dict[str, Any]:
+    """Fields a person wrote on an earlier comparison of the same pair, kept across a re-run."""
+    path = store.comparison_path(cid)
+    if not path.is_file():
+        return {}
+    try:
+        old = Comparison.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+    return old.model_dump(include={"review_outcome", "reviewed_by", "reviewed_at"})
+
+
+def _write_verdict(store: Store, cmp: Comparison, cand: SuiteRun) -> None:
+    """Write the comparison, then the candidate's state; drop any refusal of the same pair."""
+    cid = cmp.comparison_id or ""
+    store.write_json(store.comparison_path(cid), cmp)
+    refusal = store.refusal_path(cid)
+    if refusal.is_file():
+        refusal.unlink()
+    state = RUN_STATE.get(cmp.verdict, "complete")
+    decided_by = cid if state != "complete" else None
+    if (cand.state, cand.comparison_id) != (state, decided_by):
+        store.write_suite_run(cand.model_copy(update={"state": state, "comparison_id": decided_by}))
+
+
+def record_refusal(
+    store: Store, baseline_run_id: str, candidate_run_id: str, exc: EvalratchetError
+) -> None:
+    """Record why a comparison was refused and withdraw any verdict it had before.
+
+    The pair's earlier comparison file is moved aside and a candidate state that comparison set
+    is returned to `complete`, so no keep or revert stands on a pair that now refuses.
+    """
+    if not (_SAFE_ID.match(baseline_run_id) and _SAFE_ID.match(candidate_run_id)):
+        return
+    cid = comparison_id(baseline_run_id, candidate_run_id)
+    details = exc.details or {}
+    refusal = ComparisonRefusal(
+        comparison_id=cid,
+        baseline_run_id=None if baseline_run_id == LATEST else baseline_run_id,
+        candidate_run_id=candidate_run_id,
+        error=str(exc),
+        exit_code=exc.exit_code,
+        differences=[str(d) for d in details.get("differences", [])],
+        refused_at=datetime.now(UTC),
+    )
+    store.write_json(store.refusal_path(cid), refusal)
+    previous = store.comparison_path(cid)
+    if previous.is_file():
+        previous.replace(previous.with_name(f"{cid}.superseded.json"))
+    if store.suite_run_path(candidate_run_id).is_file():
+        try:
+            cand = store.read_suite_run(candidate_run_id)
+        except EvalratchetError:
+            return
+        if cand.comparison_id == cid and cand.state in ("kept", "reverted"):
+            store.write_suite_run(
+                cand.model_copy(update={"state": "complete", "comparison_id": None})
+            )
+
+
+def compare_runs(
+    cfg: Config, baseline_run_id: str, candidate_run_id: str, confirm: bool = False
+) -> Comparison:
+    """Compare a candidate run with its baseline and write the Comparison.
+
+    `baseline_run_id` may be `latest`. A refusal writes a ComparisonRefusal for the pair and
+    leaves no verdict for it.
+    """
+    store = Store(cfg.records_path)
+    chosen = baseline_run_id
+    try:
+        cand = load_arm(store, candidate_run_id, "candidate")
+        base = select_baseline(store, cand, baseline_run_id)
+        chosen = base.run.run_id
+        problems, key_diff = differences(base, cand)
+        if problems:
+            raise KeyMismatch(
+                "the runs are not comparable: " + "; ".join(problems),
+                details={"differences": problems},
+            )
+        cid = comparison_id(chosen, cand.run.run_id)
+        lists = classify(base, cand)
+        verdict, promotable = decide(lists)
+        cmp = Comparison(
+            comparison_id=cid,
+            baseline_run_id=chosen,
+            candidate_run_id=cand.run.run_id,
+            candidate_dimension=cand.run.candidate_dimension or "",
+            key_diff=key_diff,
+            split=cand.run.split,
+            verdict=verdict,
+            promotable=promotable,
+            compared_at=datetime.now(UTC),
+            **lists,
+            **_carry_review(store, cid),
+        )
+    except EvalratchetError as exc:
+        record_refusal(store, chosen, candidate_run_id, exc)
+        raise
+    _write_verdict(store, cmp, cand.run)
+    return cmp

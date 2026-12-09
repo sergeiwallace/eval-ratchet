@@ -123,8 +123,29 @@ def report(cfg: Config, run_id: str, summary: bool = False) -> Outcome:
     return data, report_text(data, summary), EXIT_OK
 
 
-def compare(cfg: Config, baseline_run_id: str, candidate_run_id: str) -> Outcome:
-    raise NotImplementedError(f"compare is {NOT_IMPLEMENTED}")
+def compare_text(data: dict[str, Any]) -> str:
+    lines = [f"{data['comparison_id']}: {data['verdict']} (promotable={data['promotable']})"]
+    for name in ("regressions", "improvements", "changed_not_decisive"):
+        for c in data[name]:
+            status = f" [{c['status']}]" if c.get("status") else ""
+            lines.append(
+                f"  {name}: {c['case_id']} baseline {c['baseline_passes']}/"
+                f"{c['baseline_trials']}, candidate {c['candidate_passes']}/"
+                f"{c['candidate_trials']}{status}"
+            )
+    lines.extend(f"  refused: {r}" for r in data.get("refusals", []))
+    return "\n".join(lines)
+
+
+def compare(
+    cfg: Config, baseline_run_id: str, candidate_run_id: str, confirm: bool = False
+) -> Outcome:
+    """Compare a candidate with its baseline; the exit code follows the verdict (contract 7)."""
+    from evalratchet.compare import VERDICT_EXIT, compare_runs
+
+    cmp = compare_runs(cfg, baseline_run_id, candidate_run_id, confirm=confirm)
+    data = cmp.model_dump(mode="json")
+    return data, compare_text(data), VERDICT_EXIT[cmp.verdict]
 
 
 def verify(cfg: Config, run_id: str, rerun: bool = False) -> Outcome:

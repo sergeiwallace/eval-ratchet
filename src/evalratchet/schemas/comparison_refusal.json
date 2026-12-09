@@ -1,0 +1,61 @@
+{
+  "additionalProperties": false,
+  "description": "A comparison `compare` refused: no verdict exists for the pair while this stands.",
+  "properties": {
+    "baseline_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Baseline Run Id"
+    },
+    "candidate_run_id": {
+      "title": "Candidate Run Id",
+      "type": "string"
+    },
+    "comparison_id": {
+      "title": "Comparison Id",
+      "type": "string"
+    },
+    "differences": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Differences",
+      "type": "array"
+    },
+    "error": {
+      "title": "Error",
+      "type": "string"
+    },
+    "exit_code": {
+      "title": "Exit Code",
+      "type": "integer"
+    },
+    "refused_at": {
+      "format": "date-time",
+      "title": "Refused At",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "comparison_id",
+    "baseline_run_id",
+    "candidate_run_id",
+    "error",
+    "exit_code",
+    "refused_at"
+  ],
+  "title": "ComparisonRefusal",
+  "type": "object"
+}

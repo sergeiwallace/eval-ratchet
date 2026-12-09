@@ -193,14 +193,24 @@ def report(
 
 @app.command()
 def compare(
-    baseline_run_id: Annotated[str, typer.Argument()],
-    candidate_run_id: Annotated[str, typer.Argument()],
-    confirm: Annotated[bool, typer.Option("--confirm")] = False,
+    baseline_run_id: Annotated[
+        str, typer.Argument(help="The baseline run id, or `latest` for the most recent kept one.")
+    ],
+    candidate_run_id: Annotated[str, typer.Argument(help="The candidate run id.")],
+    confirm: Annotated[
+        bool,
+        typer.Option(
+            "--confirm", help="Launch the fresh confirmation run of both arms this verdict needs."
+        ),
+    ] = False,
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Compare two runs case by case (not implemented in this version)."""
-    _execute(as_json, lambda: commands.compare(_load(config), baseline_run_id, candidate_run_id))
+    """Keep or revert: exit 0 keep, 3 hold or waiver pending, 4 revert, 2 refused."""
+    _execute(
+        as_json,
+        lambda: commands.compare(_load(config), baseline_run_id, candidate_run_id, confirm),
+    )
 
 
 @app.command()
