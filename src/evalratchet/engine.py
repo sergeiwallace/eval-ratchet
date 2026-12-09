@@ -432,14 +432,12 @@ def _run_sealed(
             settle(result)
             gradable = result.exit_state == "completed" and not result.refusal
             judging = None if stops else ctx  # a stopping round makes no further calls
-            grades = (
-                _grade(case, result, ws, judging, restore_clone(cfg, case, source, clone))
-                if gradable
-                else []
-            )
+            # Every grader is unreachable until the restore has succeeded: it raises otherwise.
+            restored = restore_clone(cfg, case, source, clone) if gradable else Restored()
+            grades = _grade(case, result, ws, judging, restored) if gradable else []
             control = result.control
             control_grades = (
-                _grade(case, control, ws, judging, restore_clone(cfg, case, source, clone))
+                _grade(case, control, ws, judging, restored)
                 if gradable and control is not None and control.exit_state == "completed"
                 else []
             )
