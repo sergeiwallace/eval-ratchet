@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import anyio
 import pytest
 
 from evalratchet.store import Store
@@ -20,6 +19,12 @@ needs_mcp = pytest.mark.skipif(
 CASE = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
 PLUGIN_MCP = Path(__file__).resolve().parents[1] / "plugins" / "claude-code" / ".mcp.json"
 TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "verify"}
+
+
+def serve_once(go: Any) -> Any:
+    import anyio  # installed with the mcp extra
+
+    return anyio.run(go)
 
 
 def project(tmp_path: Path) -> Path:
@@ -37,7 +42,7 @@ def call(cfg: Path, tool: str, args: dict[str, Any] | None = None) -> Any:
         async with Client(build_server(cfg)) as client:
             return await client.call_tool(tool, args or {})
 
-    return anyio.run(go)
+    return serve_once(go)
 
 
 @needs_mcp
@@ -72,7 +77,7 @@ def test_given_the_server_when_tools_are_listed_then_they_are_the_contract_tools
         async with Client(build_server(project(tmp_path))) as client:
             return await client.list_tools()
 
-    tools = {t.name: t for t in anyio.run(go).tools}
+    tools = {t.name: t for t in serve_once(go).tools}
     assert set(tools) == TOOLS
     assert "Not implemented in this version" in tools["compare"].description
 
@@ -115,7 +120,7 @@ def test_given_the_plugin_registration_when_a_client_starts_it_over_stdio_then_i
         async with Client(params) as client:
             return await client.call_tool("run_suite", {"suite": "s"})
 
-    result = anyio.run(go)
+    result = serve_once(go)
     assert result.is_error is False
     run_id = result.structured_content["run"]["run_id"]
     assert Store(tmp_path / "rec").read_suite_run(run_id).state == "complete"
