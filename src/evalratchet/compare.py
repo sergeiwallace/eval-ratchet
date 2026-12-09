@@ -49,7 +49,13 @@ from evalratchet.engine import (
     prepare_run,
     resolve_harness_commit,
 )
-from evalratchet.errors import ConfirmationCapReached, EvalratchetError, KeyMismatch, Refusal
+from evalratchet.errors import (
+    ConfirmationCapReached,
+    DraftRefused,
+    EvalratchetError,
+    KeyMismatch,
+    Refusal,
+)
 from evalratchet.records import (
     NON_PROMOTABLE_VERDICTS,
     AblationEntry,
@@ -70,6 +76,7 @@ from evalratchet.report import load as load_comparison
 from evalratchet.store import Store
 
 LATEST = "latest"
+ADVISORY = "advisory"
 VERDICT_EXIT = {
     "keep": 0,
     "keep-with-waiver": 0,
@@ -77,6 +84,7 @@ VERDICT_EXIT = {
     "waiver-pending": 3,
     "keep-provisional": 3,
     "revert": 4,
+    "advisory": 0,
 }
 KEEPS = ("keep", "keep-with-waiver")
 RUN_STATE = {"keep": "kept", "keep-with-waiver": "kept", "revert": "reverted"}
@@ -106,8 +114,10 @@ def comparison_id(baseline_run_id: str, candidate_run_id: str) -> str:
 
 
 def load_arm(store: Store, run_id: str, role: str) -> Arm:
-    """Load a finished run, verify its chain, and join its records by case and trial."""
+    """Load a finished run, verify its chain, and join its records by case and trial. A
+    draft run is refused."""
     run = store.read_suite_run(run_id)
+    store.refuse_draft(run_id, role)
     if run.state in ("running", "invalid"):
         raise Refusal(f"{role} run {run_id} is {run.state}; only a finished run is compared")
     store.verify(run_id)
@@ -246,7 +256,7 @@ def eligible_baselines(store: Store, cand: Arm) -> list[SuiteRun]:
     want = normalized_key(cand.keys, dim)
     found: list[SuiteRun] = []
     for run in stored_runs(store):
-        if not _eligible(run, cand.run):
+        if not _eligible(run, cand.run) or store.is_draft(run.run_id):
             continue
         keys = {
             r.case_id: r.comparability_key.model_dump(mode="json")
@@ -764,15 +774,23 @@ def compare_runs(
         base = select_baseline(store, cand, baseline_run_id)
         chosen = base.run.run_id
         require_comparable(base, cand)
-        if confirm:
-            _require_attempt_left(cfg, store, base, cand)
-        control = None if plugin_delta(base, cand) else negative_control(cfg, store, cand, confirm)
-        cmp, pending = _assess(cfg, store, base, cand, control)
-    except ConfirmationCapReached:
+        control = None
+        if is_advisory(cfg, base, cand):
+            cmp, pending = _advisory(store, base, cand), []
+        else:
+            if confirm:
+                _require_attempt_left(cfg, store, base, cand)
+            if not plugin_delta(base, cand):
+                control = negative_control(cfg, store, cand, confirm)
+            cmp, pending = _assess(cfg, store, base, cand, control)
+    except (ConfirmationCapReached, DraftRefused):
         raise
     except EvalratchetError as exc:
         record_refusal(store, chosen, candidate_run_id, exc)
         raise
+    if cmp.verdict == ADVISORY:
+        _write_verdict(store, cmp, cand.run)
+        return cmp
     if confirm and pending:
         cid = cmp.comparison_id or ""
         plan = cmp.confirmation_plan
@@ -796,6 +814,46 @@ def compare_runs(
     cmp = ablation(cfg, store, cmp, base, cand, confirm)
     _write_verdict(store, cmp, cand.run)
     return cmp
+
+
+def is_advisory(cfg: Config, base: Arm, cand: Arm) -> bool:
+    """Whether the pair is advisory: either run or any of its signed records says so, or the
+    config marks the suite advisory now. Any one of them is enough, so neither a config edit
+    nor a cleared SuiteRun flag turns an advisory round into a keep or a revert."""
+    configured = next((s for s in cfg.suites if s.name == cand.run.suite), None)
+    if configured is not None and configured.advisory:
+        return True
+    return any(
+        arm.run.advisory or any(r.advisory for recs in arm.by_case.values() for r in recs)
+        for arm in (base, cand)
+    )
+
+
+def _advisory(store: Store, base: Arm, cand: Arm) -> Comparison:
+    """An advisory suite's comparison: the four lists, reported as they stand, with verdict
+    `advisory`. No confirmation plan, negative control, ablation or state change follows."""
+    cid = comparison_id(base.run.run_id, cand.run.run_id)
+    carried = _carry_review(store, cid)
+    return Comparison(
+        comparison_id=cid,
+        baseline_run_id=base.run.run_id,
+        candidate_run_id=cand.run.run_id,
+        candidate_dimension="plugin_arm"
+        if plugin_delta(base, cand)
+        else cand.run.candidate_dimension or "",
+        key_diff=require_comparable(base, cand),
+        split=cand.run.split,
+        arms_key=arms_key(base, cand),
+        verdict=ADVISORY,
+        promotable=False,
+        confirmation_plan=None,
+        confirmation_attempts=[],
+        reduction=None,
+        compared_at=datetime.now(UTC),
+        **classify(base, cand),
+        **carried,
+        useful=bool(carried.get("marked_useful_by")),
+    )
 
 
 def _require_attempt_left(cfg: Config, store: Store, base: Arm, cand: Arm) -> None:
@@ -839,6 +897,8 @@ def rerun_comparison(cfg: Config, cid: str) -> dict[str, Any]:
     cand = load_arm(store, stored.candidate_run_id, "candidate")
     if plugin_delta(base, cand):
         raise Refusal(f"{cid} measures a plugin and decides no round, so it has nothing to re-run")
+    if stored.verdict == ADVISORY or is_advisory(cfg, base, cand):
+        raise Refusal(f"{cid} is an advisory suite's comparison and decides nothing to re-run")
     preps = []
     for arm, name, dimension in (
         (base, "baseline", None),
@@ -975,12 +1035,18 @@ def negative_control(cfg: Config, store: Store, cand: Arm, confirm: bool) -> Com
             details={"differences": [f"negative control {dim}: {sorted(map(str, values))}"]},
         )
     try:
-        return compare_runs(cfg, LATEST, control_id, confirm=confirm)
+        found = compare_runs(cfg, LATEST, control_id, confirm=confirm)
     except ConfirmationCapReached as exc:
         message = f"negative control {control_run.suite!r}: {exc}"
         raise ConfirmationCapReached(message, details=exc.details) from exc
     except EvalratchetError as exc:
         raise Refusal(f"negative control {control_run.suite!r}: {exc}") from exc
+    if found.verdict == ADVISORY:
+        raise Refusal(
+            f"negative control {control_run.suite!r} is advisory, and an advisory verdict "
+            "cannot fold into a keep or revert"
+        )
+    return found
 
 
 def _solved(arm: Arm) -> dict[str, bool]:

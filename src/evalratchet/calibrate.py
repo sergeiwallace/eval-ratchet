@@ -153,6 +153,7 @@ def observations_from_runs(
     """
     seen: dict[tuple[str, int | None], tuple[str, str | None, set[str]]] = {}
     for run_id in run_ids:
+        store.refuse_draft(run_id, "calibration")
         store.verify(run_id)
         for record in store.read_records(run_id):
             for g in record.grader_results:

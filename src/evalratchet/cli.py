@@ -154,6 +154,13 @@ def run(
         str | None, typer.Option(help="Digest of the artifact under test.")
     ] = None,
     commit: Annotated[str | None, typer.Option(help="Commit for @candidate workspaces.")] = None,
+    draft: Annotated[
+        bool,
+        typer.Option(
+            "--draft",
+            help="Run unadmitted cases; the run is marked draft and nothing compares it.",
+        ),
+    ] = False,
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
@@ -169,10 +176,13 @@ def run(
             case_ids=case,
             artifact_digest=artifact_digest,
             commit=commit,
+            draft=draft,
         )
         totals = payload["totals"]
+        notice = f"; {payload['draft_notice']}" if "draft_notice" in payload else ""
         typer.echo(
-            f"{text}: {totals['pass']} pass, {totals['fail']} fail, {totals['error']} error",
+            f"{text}: {totals['pass']} pass, {totals['fail']} fail, {totals['error']} error"
+            + notice,
             err=True,
         )
         return payload, text, code

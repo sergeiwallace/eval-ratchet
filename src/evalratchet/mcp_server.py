@@ -59,7 +59,8 @@ def build_server(config: Path | None = None) -> MCPServer:
     @server.tool(
         description=(
             "Run a suite and return its SuiteRun and outcome totals, as `run --json` prints. "
-            "arm is baseline or candidate; a candidate run names candidate_dimension."
+            "arm is baseline or candidate; a candidate run names candidate_dimension. draft "
+            "runs unadmitted cases into a draft run that nothing compares."
         )
     )
     def run_suite(
@@ -70,6 +71,7 @@ def build_server(config: Path | None = None) -> MCPServer:
         candidate_dimension: str | None = None,
         artifact_digest: str | None = None,
         commit: str | None = None,
+        draft: bool = False,
     ) -> CallToolResult:
         return _result(
             lambda: commands.run(
@@ -81,6 +83,7 @@ def build_server(config: Path | None = None) -> MCPServer:
                 case_ids=cases,
                 artifact_digest=artifact_digest,
                 commit=commit,
+                draft=draft,
             )
         )
 

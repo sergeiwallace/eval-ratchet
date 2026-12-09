@@ -26,6 +26,7 @@ from evalratchet.config import Config
 from evalratchet.errors import (
     BudgetExceeded,
     BudgetRefused,
+    CaseError,
     ConfigError,
     EnvironmentRefused,
     Refusal,
@@ -293,11 +294,18 @@ def _judge(
         return [GraderResult(type=g.type, passed=None, blocking=False, detail=detail)]
 
 
-def decide(result: TrialResult | None, grades: list[GraderResult]) -> str:
+def counted(grades: list[GraderResult], advisory: bool = False) -> list[GraderResult]:
+    """The results a trial's outcome rests on: the blocking ones, or in an advisory suite every
+    result but a pairwise judge's ordered observations."""
+    if advisory:
+        return [g for g in grades if g.presentation_order is None]
+    return [g for g in grades if g.blocking]
+
+
+def decide(result: TrialResult | None, grades: list[GraderResult], advisory: bool = False) -> str:
     if result is None or result.exit_state != "completed":
         return "error"
-    blocking = [g for g in grades if g.blocking]
-    if any(g.passed is not True for g in blocking):
+    if any(g.passed is not True for g in counted(grades, advisory)):
         return "fail"
     return "pass"
 
@@ -398,17 +406,18 @@ def execute_trial(
         return TrialOutcome(
             "error", [], result, commit, str(refused)[:300], reading, stop or refused
         )
+    advisory = cfg.suite(case.record.suite).advisory
     control = None
     if result.control is not None:
         control = TrialOutcome(
-            decide(result.control, control_grades),
+            decide(result.control, control_grades, advisory),
             control_grades,
             result.control,
             commit,
             admission=reading,
         )
     return TrialOutcome(
-        decide(result, grades), grades, result, commit, admission=reading, stop=stop,
+        decide(result, grades, advisory), grades, result, commit, admission=reading, stop=stop,
         control=control,
     )  # fmt: skip
 
@@ -603,14 +612,17 @@ def prepare_run(
     comparison_id: str | None = None,
     full_case_set: bool = False,
     expect_keys: dict[str, dict[str, Any]] | None = None,
+    draft: bool = False,
 ) -> PreparedRun:
     """Check a run request and build its keys and trial order. Nothing is written or launched.
 
     `full_case_set` hashes the whole suite while only `case_ids` run, so a confirmation run over
     a few cases keeps the case-set hash of the round it confirms. `expect_keys` refuses the run,
-    before anything starts, when a case's key differs from the one given.
+    before anything starts, when a case's key differs from the one given. `draft` runs cases
+    admission has not admitted, after the same case checks `admit` makes first; the run and
+    its records are marked draft, and nothing accepts them for a comparison.
     """
-    from evalratchet.admission import require_admitted
+    from evalratchet.admission import case_problems, require_admitted
 
     if arm not in ("baseline", "candidate"):
         raise Refusal(f"arm must be baseline or candidate, not {arm!r}")
@@ -628,7 +640,12 @@ def prepare_run(
     if full_case_set and case_ids is not None:
         cases = load_suite(cfg, suite, case_ids)
     for case in every_case:
-        require_admitted(cfg, case)
+        if not draft:
+            require_admitted(cfg, case)
+    if draft:
+        problems = [p for case in every_case for p in case_problems(cfg, case)]
+        if problems:
+            raise CaseError("; ".join(problems))
     runners: dict[str, Runner] = {}
     identities: dict[str, RunnerIdentity] = {}
     for case in cases:
@@ -699,6 +716,8 @@ def prepare_run(
         started_at=datetime.now(UTC),
         purpose=purpose,
         comparison_id=comparison_id,
+        draft=draft,
+        advisory=suite_cfg.advisory,
     )
     rng = random.Random(secrets.randbits(64))
     order = [(c, t) for c in cases for t in range(1, k + 1)]
@@ -888,16 +907,19 @@ def prepare_round(
     case_ids: list[str] | None = None,
     artifact_digest: str | None = None,
     commit: str | None = None,
+    draft: bool = False,
 ) -> tuple[PreparedRun, PreparedRun | None]:
     """Prepare a round and, for a candidate of a suite naming a `negative_control`, that suite's
     candidate arm on the same commit and artifact, at its own trial count. Both are prepared
-    before either starts, so a control that cannot run stops the round before any trial."""
+    before either starts, so a control that cannot run stops the round before any trial. A
+    draft is compared with nothing, so it runs no control."""
     prep = prepare_run(
-        cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
-    )
+        cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit,
+        draft=draft,
+    )  # fmt: skip
     control_suite = cfg.suite(suite).negative_control
     control = None
-    if arm == "candidate" and control_suite:
+    if arm == "candidate" and control_suite and not draft:
         control = prepare_run(
             cfg, control_suite, arm, candidate_dimension, None, None, artifact_digest, commit
         )
@@ -926,16 +948,26 @@ def run_suite(
     case_ids: list[str] | None = None,
     artifact_digest: str | None = None,
     commit: str | None = None,
+    draft: bool = False,
 ) -> SuiteRun:
     """Run every trial of a suite and return the completed SuiteRun.
 
     A candidate round of a suite that names a `negative_control` suite then runs that suite's
-    candidate arm too (`prepare_round`).
+    candidate arm too (`prepare_round`). A `draft` run skips admission, not the seal, sandbox or
+    reach check, and is marked draft in the run and every record.
     """
     return execute_round(
         *prepare_round(
-            cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
-        )
+            cfg,
+            suite,
+            arm,
+            candidate_dimension,
+            trials,
+            case_ids,
+            artifact_digest,
+            commit,
+            draft=draft,
+        )  # fmt: skip
     )
 
 
@@ -978,6 +1010,8 @@ def _record_fields(
         "admission": out.admission.model_dump() if out.admission else None,
         "started_at": started,
         "ended_at": result.ended_at if result else now,
+        "draft": run.draft,
+        "advisory": run.advisory,
     }
 
 

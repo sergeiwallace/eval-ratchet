@@ -1,7 +1,8 @@
 """Which manual rounds were useful, and whether that is enough to schedule one (design T-2.3).
 
 A round is a comparison of a candidate round with its baseline. A negative control's nested
-comparison and a plugin delta are not rounds of their own. A round is useful when it surfaced a
+comparison, a plugin delta, an advisory suite's comparison and any comparison naming a draft run
+are not rounds of their own. A round is useful when it surfaced a
 confirmed regression or improvement, or when a human listed in `[waivers] authorities` recorded
 that it informed a decision. The nightly job stays off while fewer than two rounds are useful.
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from evalratchet.compare import NIGHTLY_USEFUL_ROUNDS, stored_runs
+from evalratchet.compare import ADVISORY, NIGHTLY_USEFUL_ROUNDS, stored_runs
 from evalratchet.config import Config
 from evalratchet.errors import Refusal
 from evalratchet.records import Comparison
@@ -22,14 +23,28 @@ def _comparisons(store: Store) -> list[Comparison]:
     return [store.read_comparison(store.comparison_path(cid)) for cid in store.comparison_ids()]
 
 
+def not_a_round(store: Store, cmp: Comparison, controls: set[str]) -> str | None:
+    """Why a stored comparison is not a round of its own, or None when it is one."""
+    if cmp.candidate_run_id in controls:
+        return "it is a negative control's comparison"
+    if cmp.candidate_dimension == "plugin_arm":
+        return "it measures a plugin"
+    if cmp.verdict == ADVISORY:
+        return "it is an advisory suite's comparison, which decides nothing"
+    draft = [r for r in (cmp.baseline_run_id, cmp.candidate_run_id) if store.is_draft(r)]
+    if draft:
+        return f"it names draft run(s) {', '.join(draft)}, which no round accepts"
+    return None
+
+
+def _controls(store: Store) -> set[str]:
+    return {r.negative_control_run_id for r in stored_runs(store) if r.negative_control_run_id}
+
+
 def rounds(store: Store) -> list[Comparison]:
-    """Every stored comparison that is a round of its own."""
-    controls = {r.negative_control_run_id for r in stored_runs(store) if r.negative_control_run_id}
-    return [
-        c
-        for c in _comparisons(store)
-        if c.candidate_run_id not in controls and c.candidate_dimension != "plugin_arm"
-    ]
+    """Every stored comparison that is a round of its own; the others are skipped."""
+    controls = _controls(store)
+    return [c for c in _comparisons(store) if not_a_round(store, c, controls) is None]
 
 
 def useful_rounds(cfg: Config) -> dict[str, Any]:
@@ -53,9 +68,12 @@ def _require_human(cfg: Config, by: str) -> None:
 
 def _round(cfg: Config, comparison_id: str) -> tuple[Store, Comparison]:
     store = Store(cfg.records_path)
-    cmp = next((c for c in rounds(store) if c.comparison_id == comparison_id), None)
+    cmp = next((c for c in _comparisons(store) if c.comparison_id == comparison_id), None)
     if cmp is None:
         raise Refusal(f"no round {comparison_id!r} in {store.root}")
+    why = not_a_round(store, cmp, _controls(store))
+    if why is not None:
+        raise Refusal(f"{comparison_id!r} is not a round: {why}")
     return store, cmp
 
 

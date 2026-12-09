@@ -397,6 +397,11 @@
         }
       ]
     },
+    "advisory": {
+      "default": false,
+      "title": "Advisory",
+      "type": "boolean"
+    },
     "arm": {
       "enum": [
         "baseline",
@@ -437,6 +442,11 @@
     },
     "dependence": {
       "$ref": "#/$defs/Dependence"
+    },
+    "draft": {
+      "default": false,
+      "title": "Draft",
+      "type": "boolean"
     },
     "ended_at": {
       "format": "date-time",

@@ -13,6 +13,11 @@
       "default": null,
       "title": "Ablation Clause"
     },
+    "advisory": {
+      "default": false,
+      "title": "Advisory",
+      "type": "boolean"
+    },
     "arm": {
       "enum": [
         "baseline",
@@ -105,6 +110,11 @@
       ],
       "default": null,
       "title": "Cost Per Solved Case Usd"
+    },
+    "draft": {
+      "default": false,
+      "title": "Draft",
+      "type": "boolean"
     },
     "ended_at": {
       "anyOf": [
