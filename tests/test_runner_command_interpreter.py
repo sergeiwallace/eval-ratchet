@@ -50,12 +50,15 @@ def run_argv(
     argv: list[str],
     records: Path | None = None,
     env: dict[str, str] | None = None,
+    requires: list[str] | None = None,
+    extra: str = "",
 ):
     root = tmp_path / "p"
     records = records or tmp_path / "rec"
-    cfg = write_config(root, records)
+    cfg = write_config(root, records, extra=extra)
     body = (
         f'prompt = "x"\n[command]\nargv = {json.dumps(argv)}\n'
+        f"requires = {json.dumps(requires or [])}\n"
         '[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
     )
     write_case(root, "c1", body)
@@ -247,3 +250,121 @@ def test_given_a_non_interpreter_executable_in_an_interpreter_prefix_when_a_comm
     tool.write_text(f"#!/bin/sh\ntest ! -e {root / 'secret'}\n", encoding="utf-8")
     tool.chmod(0o755)
     assert_passed(*run_argv(tmp_path, root / "bin", ["tool"]))
+
+
+def python_shim(root: Path, prefix: Path, name: str = "python3") -> Path:
+    """A `python3` (or `name`) that picks the interpreter at run time: $VIRTUAL_ENV, then the nearest .venv
+    above $PWD, then a versioned interpreter by absolute path."""
+    (root / "bin").mkdir(parents=True)
+    shim = root / "bin" / name
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ -n "${VIRTUAL_ENV:-}" ]; then exec "$VIRTUAL_ENV/bin/python" "$@"; fi\n'
+        'd=$PWD\nwhile [ "$d" != / ]; do\n'
+        '  if [ -x "$d/.venv/bin/python" ]; then exec "$d/.venv/bin/python" "$@"; fi\n'
+        '  d=$(dirname "$d")\ndone\n'
+        f'exec {prefix / "bin" / VERSION} "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return shim
+
+
+SHIM_CASES = {
+    "argv": (["python3", "-c", "import json"], None),
+    "absolute_argv": (None, None),  # argv[0] is the executable's absolute path
+    "requires": (["bash", "-c", "python3 -c 'import json'"], ["python3"]),
+}
+
+
+@needs_bwrap
+@pytest.mark.parametrize("where", list(SHIM_CASES))
+def test_given_a_python_shim_script_when_a_command_round_runs_then_it_refuses_before_any_trial_naming_the_shim_and_the_fixes(
+    tmp_path: Path, prefix: Path, where: str
+) -> None:
+    shim = python_shim(tmp_path / "shim", prefix)
+    argv, requires = SHIM_CASES[where]
+    argv = argv or [str(shim), "-c", "import json"]
+    result, _ = run_argv(tmp_path, shim.parent, argv, requires=requires)
+    out = result.stdout + result.stderr
+    assert result.exit_code == 2, out
+    assert f"resolves to {shim}, a script (#!/usr/bin/env bash)" in out
+    for fix in ("real interpreter first on the run's PATH", "absolute path", "ro_paths"):
+        assert fix in out
+    assert not (tmp_path / "rec" / "runs").exists(), "no trial may start"
+
+
+@needs_bwrap
+@pytest.mark.parametrize("where", list(SHIM_CASES))
+def test_given_a_real_interpreter_where_the_shim_was_when_a_command_round_runs_then_it_passes(
+    tmp_path: Path, prefix: Path, where: str
+) -> None:
+    argv, requires = SHIM_CASES[where]
+    argv = argv or [str(prefix / "bin" / "python3"), "-c", "import json"]
+    assert_passed(*run_argv(tmp_path, prefix / "bin", argv, requires=requires))
+
+
+def test_given_a_python_shim_script_when_its_case_is_admitted_then_it_refuses_before_any_trial(
+    tmp_path: Path, prefix: Path
+) -> None:
+    shim = python_shim(tmp_path / "shim", prefix)
+    root = tmp_path / "p"
+    cfg = write_config(root, tmp_path / "rec")
+    body = (
+        'prompt = "x"\n[command]\nargv = ["python3", "-c", "import json"]\n'
+        '[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
+    )
+    case_dir = write_case(root, "c1", body, {"reference/keep": ""}, admitted=False)
+    env = {"PATH": f"{shim.parent}:/usr/bin:/bin"}
+    result = cli(
+        "admit",
+        str(case_dir),
+        "--config",
+        str(cfg),
+        "--reviewer",
+        "r",
+        "--reviewer-kind",
+        "human",
+        env=env,
+    )
+    assert result.exit_code == 2, result.stdout + result.stderr
+    assert f"resolves to {shim}" in result.stdout + result.stderr
+    assert not (tmp_path / "rec" / "admissions").exists(), "no trial may start"
+
+
+@needs_bwrap
+def test_given_a_python_shim_and_ro_paths_holding_its_target_when_a_command_round_runs_then_it_warns_and_passes(
+    tmp_path: Path, prefix: Path
+) -> None:
+    shim = python_shim(tmp_path / "shim", prefix)
+    extra = f"\n[runners.command]\nro_paths = [{json.dumps(str(prefix))}]\n"
+    result, records = run_argv(tmp_path, shim.parent, ["python3", "-c", "import json"], extra=extra)
+    assert_passed(result, records)
+    assert "sandbox.python_shim" in result.stderr
+
+
+@needs_bwrap
+@pytest.mark.parametrize(
+    "name", ["python", "python3.13", "python3.13t", "pypy", "pypy3", "pypy3.10"]
+)
+def test_given_a_shim_under_any_interpreter_name_when_a_command_round_runs_then_it_refuses(
+    tmp_path: Path, prefix: Path, name: str
+) -> None:
+    shim = python_shim(tmp_path / "shim", prefix, name)
+    result, _ = run_argv(tmp_path, shim.parent, [name, "-c", "import json"])
+    assert result.exit_code == 2, result.stdout + result.stderr
+    assert f"resolves to {shim}, a script" in result.stdout + result.stderr
+
+
+@needs_bwrap
+@pytest.mark.parametrize(
+    "name", ["python3-config", "python3.13-config", "python3-dbg-config", "pypy3-config"]
+)
+def test_given_a_python_named_tool_script_when_a_command_round_runs_then_it_runs_unrefused(
+    tmp_path: Path, name: str
+) -> None:
+    tool = tmp_path / "tools" / name
+    tool.parent.mkdir()
+    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    tool.chmod(0o755)
+    assert_passed(*run_argv(tmp_path, tool.parent, [name]))

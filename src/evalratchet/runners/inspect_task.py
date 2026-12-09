@@ -158,6 +158,18 @@ class InspectRunner:
             batch_trials=True,
         )
 
+    def check_case(self, case: EvalCase) -> None:
+        """Before any trial: refuse an `executable` that is a Python shim script."""
+        name = expand_home(self.settings.executable[0])
+        found = shutil.which(name)
+        shim = sandbox.python_shim(name, Path(found)) if found else None
+        sandbox.refuse_python_shims(
+            [shim] if shim else [],
+            f"case {case.case_id}",
+            "Name a real interpreter by absolute path in [runners.inspect] executable, or put "
+            "one first on the run's PATH.",
+        )
+
     def holds_result(self, trial: TrialSpec) -> bool:
         return trial.trial in self._held.get((trial.run_id, trial.case_id), {})
 

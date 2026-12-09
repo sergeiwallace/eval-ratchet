@@ -134,3 +134,21 @@ def test_given_an_inspect_launcher_in_a_home_level_bin_when_run_then_its_interpr
     code, data = run(cfg, trials=1)
     assert code == 0, data
     assert data["totals"] == {"pass": 1, "fail": 0, "error": 0}
+
+
+@needs_inspect
+def test_given_an_inspect_executable_that_is_a_python_shim_script_when_run_then_exit_2_names_it_before_any_trial(
+    tmp_path: Path,
+) -> None:
+    shim = tmp_path / "shim" / "bin" / "python3"
+    shim.parent.mkdir(parents=True)
+    shim.write_text('#!/usr/bin/env bash\nexec "$VIRTUAL_ENV/bin/python" "$@"\n', "utf-8")
+    shim.chmod(0o755)
+    extra = RUNNER + f"executable = {json.dumps([str(shim), '-m', 'inspect_ai'])}\n"
+    cfg = write_config(tmp_path / "p", tmp_path / "rec", extra=extra)
+    write_case(tmp_path / "p", "a", CASE.format(args="{}"), files={"task.py": TASK})
+    code, data = run(cfg, trials=1)
+    assert code == 2, data
+    assert f"resolves to {shim}, a script (#!/usr/bin/env bash)" in data["error"]
+    assert "[runners.inspect] executable" in data["error"]
+    assert not (tmp_path / "rec" / "runs").exists()
