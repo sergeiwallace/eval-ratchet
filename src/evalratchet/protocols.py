@@ -73,6 +73,9 @@ class TrialResult:
 @runtime_checkable
 class Runner(Protocol):
     name: str
+    # True only when every trial launches through sandbox.wrap with workspace.protected, so the
+    # pre-trial reach check runs; the engine refuses a runner without it (contract 11.2).
+    reach_checked: bool
 
     def __init__(self, settings: dict[str, Any]) -> None: ...
 

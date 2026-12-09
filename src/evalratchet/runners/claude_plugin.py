@@ -100,6 +100,7 @@ def _copy_trace(run: dict[str, Any] | None, into: Path) -> Path | None:
 
 
 class ClaudePluginRunner:
+    reach_checked = True  # it launches every trial through sandbox.wrap, so the reach check runs
     name = "claude-plugin"
 
     def __init__(self, settings: dict[str, Any]) -> None:

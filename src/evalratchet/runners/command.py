@@ -111,6 +111,7 @@ def jail(settings: CommandSettings, workspace: TrialWorkspace, cwd: Path, names:
 
 
 class CommandRunner:
+    reach_checked = True  # it launches every trial through sandbox.wrap, so the reach check runs
     name = "command"
 
     def __init__(self, settings: dict[str, Any]) -> None:
@@ -166,6 +167,9 @@ class CommandRunner:
         names = [argv[0], *required] if bare else list(required)
         box = jail(self.settings, workspace, cwd, names, env.get("PATH"))
         bwrap_path = sandbox.bwrap()
+        if self.settings.rw_paths and workspace.protected is not None:
+            rw = [home_path(raw) for raw in self.settings.rw_paths]
+            sandbox.refuse_hard_links(rw, workspace.protected)
         state, code, pid = run_process(
             sandbox.wrap(bwrap_path, box, None, argv, workspace.protected),
             cwd,

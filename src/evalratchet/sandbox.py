@@ -21,7 +21,9 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import stat
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -175,6 +177,51 @@ def check_reach(
     targets += [f"r:{a}" for p in protected.read for a in aliases(jail, p.resolve())]
     prefix = [*_sandbox_args(bwrap_path, jail, guard), "--"]
     probe_reach(prefix, targets, "a trial process")
+
+
+HARD_LINK_WALK_LIMIT = 100_000  # files per walked root; past it the check refuses
+
+
+def _files(root: Path, limit: int) -> Iterator[Path]:
+    if not root.is_dir():
+        yield from [root] if root.is_file() else []
+        return
+    count = 0
+    for dirpath, _, names in os.walk(root):
+        for name in names:
+            count += 1
+            if count > limit:
+                raise IntegrityRefused(
+                    f"more than {limit} files under {root}, so its hard links cannot be checked"
+                )
+            yield Path(dirpath) / name
+
+
+def refuse_hard_links(
+    writable: list[Path], protected: Protected, limit: int = HARD_LINK_WALK_LIMIT
+) -> None:
+    """Refuse a writable mount holding a hard link to a protected file.
+
+    A mount path check cannot see that two names share one inode, so every multiply-linked
+    regular file under the writable mounts is matched by (st_dev, st_ino) against the files under
+    the protected write paths. Raises IntegrityRefused naming each pair.
+    """
+    linked: dict[tuple[int, int], Path] = {}
+    for root in writable:
+        for path in _files(root, limit):
+            st = path.lstat()
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                linked[(st.st_dev, st.st_ino)] = path
+    if not linked:
+        return
+    hits = []
+    for target in protected.write:
+        for path in _files(target, limit):
+            st = path.lstat()
+            if (st.st_dev, st.st_ino) in linked:
+                hits.append(f"{linked[(st.st_dev, st.st_ino)]} is a hard link to {path}")
+    if hits:
+        raise IntegrityRefused("the trial could write protected files: " + "; ".join(hits))
 
 
 def bwrap() -> str:

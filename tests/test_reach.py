@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import sandbox
+from evalratchet import plugins, sandbox
 from evalratchet.errors import IntegrityRefused
 from evalratchet.store import Store
 from tests.agents import needs_bwrap
@@ -75,6 +75,21 @@ def test_given_a_read_write_mount_over_the_cases_when_a_round_starts_then_it_abo
     code, data = run(cfg)
     assert code == 2
     assert f"writable {cases}" in data["error"]
+    assert no_records(tmp_path)
+
+
+@needs_bwrap
+def test_given_a_read_write_mount_holding_a_hard_link_to_a_case_when_a_round_starts_then_it_aborts(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    cfg = project(tmp_path, extra=f'\n[runners.command]\nrw_paths = ["{state}"]\n')
+    case = tmp_path / "p" / "evals" / "s" / "a" / "case.toml"
+    os.link(case, state / "innocent.txt")
+    code, data = run(cfg)
+    assert code == 2
+    assert f"{state / 'innocent.txt'} is a hard link to {case}" in data["error"]
     assert no_records(tmp_path)
 
 
@@ -189,3 +204,25 @@ def test_given_a_fix_agent_launcher_that_mounts_the_cases_when_checked_then_it_i
     code, data = reach(cfg, *prefix, "--ro-bind", cases, cases, "--")
     assert code == 2
     assert f"readable {sealed}" in data["error"]
+
+
+class UncheckedRunner:
+    """A runner plugin that never runs the reach check."""
+
+    name = "unchecked"
+
+    def __init__(self, settings: dict) -> None:
+        self.settings = settings
+
+
+def test_given_a_runner_plugin_that_does_not_declare_the_reach_check_when_a_round_starts_then_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed = plugins.runners()
+    monkeypatch.setattr(plugins, "runners", lambda: {**installed, "unchecked": UncheckedRunner})
+    cfg = write_config(tmp_path / "p", tmp_path / "rec")
+    write_case(tmp_path / "p", "a", 'runner = "unchecked"\n' + PASSING)
+    code, data = run(cfg)
+    assert code == 2
+    assert "does not declare reach_checked" in data["error"]
+    assert no_records(tmp_path)

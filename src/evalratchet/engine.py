@@ -71,6 +71,12 @@ class TrialOutcome:
 
 def build_runner(cfg: Config, name: str) -> Runner:
     cls = plugins.runner_class(name)
+    if getattr(cls, "reach_checked", False) is not True:
+        raise ConfigError(
+            f"runner {name!r} does not declare reach_checked = True, so its trials would start "
+            "without the pre-trial reach check; a runner must launch every trial through "
+            "evalratchet.sandbox.wrap with the workspace's protected paths"
+        )
     try:
         return cls(cfg.runners.get(name, {}))
     except ValidationError as exc:

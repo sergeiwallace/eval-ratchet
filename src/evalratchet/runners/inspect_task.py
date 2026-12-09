@@ -130,6 +130,7 @@ def _tool_calls(sample: Any) -> list[str]:
 
 
 class InspectRunner:
+    reach_checked = True  # it launches every trial through sandbox.wrap, so the reach check runs
     name = "inspect"
 
     def __init__(self, settings: dict[str, Any]) -> None:
