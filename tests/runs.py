@@ -37,6 +37,7 @@ def fixture_run(
     cost_usd: float | None = None,
     wall_seconds: float = 0.5,
     extra_trials: list[tuple[str, int, str]] | None = None,
+    case_ids: list[str] | None = None,
     **run_fields: Any,
 ) -> SuiteRun:
     """Write a finished run whose case `c` has one trial per letter of `outcomes[c]`.
@@ -68,6 +69,7 @@ def fixture_run(
         candidate_dimension=dimension,
         case_set_sha256=case_set,
         trial_count=k,
+        case_ids=case_ids or sorted(outcomes),
         member_record_ids=[],
         normalized_key_sha256=normalized_key(keys, dimension),
         state="running",

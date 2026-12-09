@@ -111,6 +111,10 @@ def load_arm(store: Store, run_id: str, role: str) -> Arm:
         if len(distinct) > 1:
             problems.append(f"{role} {case_id}: its trials carry different comparability keys")
         keys[case_id] = recs[0].comparability_key.model_dump(mode="json")
+    for case_id in sorted(set(run.case_ids) - set(by_case)):
+        problems.append(f"{role} {case_id}: no records for a case the run was launched over")
+    for case_id in sorted(set(by_case) - set(run.case_ids)):
+        problems.append(f"{role} {case_id}: records for a case the run was not launched over")
     if not by_case:
         problems.append(f"{role} run {run_id} has no records")
     if problems:

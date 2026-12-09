@@ -231,6 +231,19 @@ def test_given_a_candidate_kept_against_latest_when_its_chain_breaks_and_latest_
     assert "payload digest changed" in refusal["error"]
 
 
+def test_given_the_same_case_missing_from_both_arms_when_compared_then_refused_naming_it(
+    tmp_path: Path,
+) -> None:
+    cfg, store = compare_project(tmp_path)
+    fixture_run(store, "base", {"a": "ppp"}, case_ids=["a", "b"])
+    fixture_run(store, "cand", {"a": "ppp"}, arm="candidate", minute=5, case_ids=["a", "b"])
+    code, data = compare(cfg, "base", "cand")
+    assert code == 2
+    assert "candidate b: no records for a case the run was launched over" in data["error"]
+    assert data["differences"] == ["candidate b: no records for a case the run was launched over"]
+    assert not store.comparison_path("base__cand").exists()
+
+
 def test_given_the_python_api_when_compare_runs_is_called_then_it_returns_the_comparison_the_store_holds(
     tmp_path: Path,
 ) -> None:

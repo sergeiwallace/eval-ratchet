@@ -172,6 +172,9 @@ class SuiteRun(Record):
     candidate_dimension: str | None
     case_set_sha256: Sha256
     trial_count: int = Field(ge=1)
+    # The cases the run was launched over, fixed at run start: `compare` refuses a run with no
+    # records for one of them, so a case dropped from both arms is never silently left out.
+    case_ids: list[str] = Field(min_length=1)
     member_record_ids: list[str]
     normalized_key_sha256: str | None
     state: Literal["running", "complete", "kept", "reverted", "invalid"]

@@ -68,6 +68,7 @@ def suite_run(run_id: str, members: list[str], state: str = "complete") -> Suite
         candidate_dimension=None,
         case_set_sha256=DIGEST,
         trial_count=1,
+        case_ids=["a"],
         member_record_ids=members,
         normalized_key_sha256=DIGEST,
         state=state,

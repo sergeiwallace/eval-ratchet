@@ -32,6 +32,14 @@
       ],
       "title": "Candidate Dimension"
     },
+    "case_ids": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Case Ids",
+      "type": "array"
+    },
     "case_set_sha256": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Case Set Sha256",
@@ -214,6 +222,7 @@
     "candidate_dimension",
     "case_set_sha256",
     "trial_count",
+    "case_ids",
     "member_record_ids",
     "normalized_key_sha256",
     "state",

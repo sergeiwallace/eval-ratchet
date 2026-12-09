@@ -499,6 +499,7 @@ def prepare_run(
         candidate_dimension=candidate_dimension,
         case_set_sha256=case_set,
         trial_count=k,
+        case_ids=sorted(c.case_id for c in cases),
         member_record_ids=[],
         normalized_key_sha256=normalized_key(keys, candidate_dimension),
         plugin_arm=plugin_arms.pop() if len(plugin_arms) == 1 else None,
@@ -576,6 +577,9 @@ def _record_control(
                 "candidate_dimension": None,
                 "control_of": prep.run.run_id,
                 "negative_control_run_id": None,
+                "case_ids": sorted(
+                    c.case_id for c in prep.cases if prep.identities[c.runner].plugin_arm == "with"
+                ),
             }
         )
         prep.store.write_suite_run(prep.control)

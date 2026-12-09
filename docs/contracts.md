@@ -367,7 +367,8 @@ Model section exactly; the engine adds `schema_version` to each.
 
 - `EvalCase`: section 2.
 - `SuiteRun`: `run_id`, `suite`, `arm` (`baseline | candidate`), `plugin_arm` (`with | without |
-  null`), `split`, `candidate_dimension`, `case_set_sha256`, `trial_count`, `member_record_ids[]`,
+  null`), `split`, `candidate_dimension`, `case_set_sha256`, `trial_count`, `case_ids[]` (the
+  cases the run was launched over, fixed at run start), `member_record_ids[]`,
   `normalized_key_sha256`, `state` (`running | complete | kept | reverted | invalid`),
   `started_at`, `ended_at`, `solved_cases` (cases whose every trial passed),
   `cost_per_solved_case_usd` and `wall_seconds_per_solved_case` (both null when `solved_cases` is
@@ -433,7 +434,8 @@ run's id plus `-without`.
 ### 5.1 Comparison rules
 
 `compare` refuses (exit 2, with a ComparisonRefusal) unless both runs are complete, their chains
-verify, each holds exactly one record per case and trial, their suite, split, case set, trial
+verify, each holds exactly one record per trial for every case in its `case_ids` and none for
+any other case (a missing case is named), their suite, split, case set, trial
 count and plugin arm match, and every case's comparability key is equal outside the candidate's
 one declared dimension, which does differ. A key whose `anchor_set_version` starts with
 `not-comparable:` refuses the round. A refusal moves any earlier verdict for the pair to
