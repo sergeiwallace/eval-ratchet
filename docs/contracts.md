@@ -123,6 +123,11 @@ validated_at = "2026-12-09T00:00:00Z"
 A case directory may also hold `reference/` (the reference solution), `null/` and
 `adversarial/<id>/`, which admission applies to the workspace in turn.
 
+Each `adversarial/<id>/` holds an `expected.toml` with one key, `expected_failure`, naming the
+grader type that must fail. `null/` may hold one too; without it any blocking failure counts. A
+null case with no `null/` directory runs the unmodified workspace. `expected.toml` is never copied
+into the trial clone.
+
 Vocabulary blinding: `evalratchet admit` refuses (exit 2, naming the word and where it was found)
 when a word from `[admission].vocabulary` not listed in `vocabulary_exempt` appears,
 case-insensitively and as a substring, in material a trial can see: the prompt or `prompt_file`
@@ -180,7 +185,12 @@ class Runner(Protocol):
 
 `TrialWorkspace`: `path` (the sealed clone), `artifacts_dir` (runner-owned, outside the clone, for
 transcripts and output), `env` (the enumerated environment names allowed into the trial),
-`commit` (the pinned commit).
+`commit` (the pinned commit), `home` (a fresh directory beside the clone that the runner uses as
+the trial's `HOME`), `case_dir` (the case directory, for runner-side reads such as
+`command.stdin_file`; the trial process never receives this path).
+
+The runner's name and `runner_version` enter the comparability key as
+`resource_limits.runner = "<name>@<version>"`, next to the runner's own limits.
 
 `TrialSpec`: `run_id`, `case_id`, `trial` (1-based), `seed`, `order_index`.
 
