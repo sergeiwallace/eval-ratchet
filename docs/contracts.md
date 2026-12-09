@@ -453,7 +453,8 @@ the reverse is a suspected improvement; any other move is changed, not decisive,
 the verdict. A suspected regression holds the verdict (`hold-for-confirmation`, exit 3) until a
 fresh run of both arms at `confirm_trials`, launched by `compare --confirm` with the arms
 alternating trial by trial on one ledger, settles it; the same run settles any suspected
-improvement. A regression is confirmed when the candidate's
+improvement. A suspected improvement does not hold the verdict, and it is never reported as
+confirmed until a confirmation run confirms it. A regression is confirmed when the candidate's
 one-sided Clopper-Pearson lower bound on failure rate (at `confidence`) exceeds the baseline's
 upper bound; an improvement when the candidate's upper bound is below the baseline's lower bound.
 A case the confirmation does not confirm moves to changed, not decisive.
