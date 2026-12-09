@@ -900,7 +900,8 @@ the same trial sandbox (the clone and `HOME` read-write; the system directories,
 of its executable and its `requires` executables, and `[runners.command] ro_paths` read-only;
 `rw_paths` read-write, which the check refuses when one covers a protected path), so
 a host where bwrap cannot build a namespace refuses every round. When an executable resolves to
-a file named like a Python interpreter (`python`, `python3*`, `pypy*`) and it, or any hop of its
+a file named like a Python interpreter (`python`, `python3`, `python3.N`, `python3.Nt`, `pypy`,
+`pypy3` or `pypy3.N`; never a tool such as `python3-config`) and it, or any hop of its
 symlink chain, sits in a `bin` directory whose parent is an interpreter prefix, that whole
 prefix is mounted read-only. A prefix is a directory where `lib/python3.N/os.py` is a regular
 file, or whose regular `pyvenv.cfg` (valid UTF-8) names exactly one absolute `home`; landmarks
@@ -914,8 +915,8 @@ parent. The `inspect` runner mounts its executables by the same rule.
 
 Before the first trial of a round or an admission, the `command` runner resolves `argv[0]` and
 each `requires` name on the run's `PATH`, and the `inspect` runner its `executable`. One whose
-name, or the name of the file it resolves to, is like a Python interpreter (`python`,
-`python3*`, `pypy*`) and whose resolved file starts with `#!` is a shim script that picks its
+name, or the name of the file it resolves to, is like a Python interpreter (the names above)
+and whose resolved file starts with `#!` is a shim script that picks its
 interpreter at run time; it refuses the round (exit 2, nothing written) with a reason naming the
 resolved path, its shebang line and the fixes: put a real interpreter first on the run's `PATH`,
 name the interpreter by absolute path, or add its installation prefix to `[runners.command]

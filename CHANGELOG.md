@@ -11,6 +11,10 @@
   only logs a `sandbox.python_shim` warning, since those mounts can hold what it starts.
 - Fixed: an absolute `argv[0]` outside the system directories was not mounted in a `command`
   trial, so it could not start. It is now mounted like a bare name found on `PATH`.
+- Changed: a name counts as a Python interpreter's only when it is `python`, `python3`,
+  `python3.N`, `python3.Nt`, `pypy`, `pypy3` or `pypy3.N`. The `python3*` and `pypy*` patterns
+  also matched tools such as `python3-config`, which would have been refused as shims and could
+  bring an interpreter prefix into a trial.
 
 ## 0.2.1 (2026-12-09)
 

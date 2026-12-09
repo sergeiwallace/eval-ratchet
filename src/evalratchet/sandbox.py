@@ -18,8 +18,8 @@ Two layers, both bwrap:
 
 from __future__ import annotations
 
-import fnmatch
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -131,11 +131,12 @@ def forbidden(protected: Protected | None) -> tuple[Path, ...]:
     return () if protected is None else (*protected.write, *protected.read)
 
 
-INTERPRETER_NAMES = ("python", "python3*", "pypy*")
+# python, python3, python3.N, python3.Nt, pypy, pypy3, pypy3.N; never python3-config and the like
+INTERPRETER_NAME = re.compile(r"python(3(\.\d+t?)?)?|pypy(3(\.\d+)?)?")
 
 
 def _python_named(name: str) -> bool:
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in INTERPRETER_NAMES)
+    return INTERPRETER_NAME.fullmatch(name) is not None
 
 
 def _interpreter(path: Path) -> bool:
@@ -214,7 +215,7 @@ def _venv_base(venv: Path, home: Path, forbid: tuple[Path, ...]) -> Path | None:
     if not (_stdlib_prefix(base) and _widenable(base, forbid)):
         return None
     real_home = home.resolve()
-    pythons = [p for p in (venv / "bin").glob("python*") if p.is_file()]
+    pythons = [p for p in (venv / "bin").glob("python*") if p.is_file() and _python_named(p.name)]
     linked = any(p.resolve().is_relative_to(real_home) for p in pythons)
     copied = any(
         _regular(p) and p.name.startswith("python3.") and _regular(home / p.name) for p in pythons
@@ -230,8 +231,8 @@ def visible_at(
     A directory is mounted from its real location at its own name. For a file, the directory of
     each hop of its symlink chain is, so an executable reached through links (a venv's python, a
     launcher in ~/.local/bin) runs under the same name. With `install`, and when path resolves
-    to a file named like a Python interpreter (`python`, `python3*`, `pypy*`), a hop in a `bin`
-    directory brings the installation above it only when that directory is an interpreter prefix
+    to a file named like a Python interpreter (`INTERPRETER_NAME`), a hop in a `bin` directory
+    brings the installation above it only when that directory is an interpreter prefix
     (`lib/python3.N/os.py` is a regular file, or a regular `pyvenv.cfg` names one absolute
     `home`) that holds neither the user's home nor any `forbid` path; a venv also brings the base
     installation its `home` names, under the same test. Any other `bin` (a home-level
