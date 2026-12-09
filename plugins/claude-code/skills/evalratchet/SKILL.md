@@ -64,7 +64,7 @@ names each eval asset the diff touched, and such a diff is never shipped. Record
 verdict with `record_fix_verdict`; `fix_gate` says `ship` only when someone who did not write the
 diff, a human or another model family, passed it, and `hold` otherwise. It also holds until
 `check_agent_reach`, given your `agent_id` and the launcher prefix you run under, has recorded
-that your launch cannot reach a sealed case. Never record a verdict on your own diff.
+that your launch cannot reach a sealed case; pass the `launch_sha256` it returns to `fix_gate`. Never record a verdict on your own diff.
 
 `read_trace` returns a trial's transcript as allowlisted fields and hashes; spans a secret scanner
 flagged are dropped and only counted.

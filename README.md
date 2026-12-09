@@ -80,8 +80,8 @@ When an agent writes a harness fix, the engine keeps it honest without trusting 
   fix gate` ships the fix only when a reader who is not its author, and is a human or another
   model family, passed it. With no such verdict the fix is held.
 - `evalratchet fix reach --agent-id ID -- PREFIX` probes the launch an analysis or fix agent
-  runs under and records the result; you run it on your own launcher, and `fix gate` holds
-  until the author's launch has passed it.
+  runs under and records the result with the launch's digest; you run it on your own launcher,
+  and `fix gate --launch-sha256` holds until the author's launch has passed it.
 - Every trial first proves, inside its own sandbox, that it cannot write the cases, graders or
   records or read another sealed case; every record is signed by the runner.
 - `evalratchet trace` reads a trial's transcript as allowlisted fields and hashes, dropping any

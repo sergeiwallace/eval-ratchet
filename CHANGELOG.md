@@ -55,9 +55,15 @@
   record under `verdicts/`, `DETERRENCE_SENTENCE`, and the MCP tools `fix_brief`,
   `check_fix_diff`, `record_fix_verdict`, `check_agent_reach` and `fix_gate`. `fix reach
   --agent-id` records a `ReachResult` under `reach/`, and `fix gate` holds (exit 3) until the
-  author's launch has a passing one against the current protected paths (additive).
+  author's launch, named by `fix gate --launch-sha256`, has a passing one against the current
+  protected paths. A verdict counts only for the author id and family it was recorded for.
+  Runner plugins must set `reach_checked = True` (meaning change: a plugin without it is
+  refused). Grader and runner protection covers the plugin's whole top-level package, a fix may
+  not repoint a symlinked asset, and `fix check` lists assets outside the repository in
+  `outside_repo`. A command trial whose `rw_paths` hold a hard link to a protected file is refused.
 - `evalratchet verify --rerun COMPARISON_ID` (`rerun_comparison`, the MCP `verify` tool's
   `rerun`): both arms of a stored comparison run again from their pinned commits and decide
   afresh; SuiteRun `purpose` gains `rerun` (additive).
 - `evalratchet trace` and the MCP tool `read_trace` (extra `traces`, detect-secrets): a
-  transcript as allowlisted fields and hashes, with any span a scanner flags dropped (additive).
+  transcript as allowlisted fields and hashes, with any span a scanner flags dropped; values
+  kept through `--allow` also pass fixed long-token and URL-password patterns (additive).

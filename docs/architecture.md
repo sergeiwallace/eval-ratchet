@@ -80,14 +80,17 @@ points:
 1. Before a trial launches, a probe runs inside that trial's own bubblewrap sandbox, with its
    exact mounts, and tries to write every protected path and read the record store and every
    other sealed case. Any success, or a probe that cannot run, aborts the round before a grader
-   runs and before a record is written. Every runner that launches a process goes through the same
-   `sandbox.wrap`, so the check cannot be skipped by a runner: the `command` runner runs its
-   process in the sandbox too, and a host where bwrap cannot build a namespace refuses the round.
+   runs and before a record is written. Every built-in runner launches through the same
+   `sandbox.wrap`, the `command` runner included, and a host where bwrap cannot build a namespace
+   refuses the round. The engine refuses a runner plugin that does not declare `reach_checked`;
+   a plugin runs inside the engine's process, so that declaration guards against an omission,
+   not against hostile plugin code, which could rewrite the records directly.
 2. The runner signs each record (below), and `verify` refuses a missing, unknown or bad signature.
 3. A fix diff that touches a protected path is refused, and a verdict cannot be recorded on it.
 4. A fix ships only with a passing verdict on that exact diff (bound by the digest of its two
    trees) from a verifier that is not its author and is a human or another model family; with
-   none it holds. The engine records and enforces the verdict; the consumer launches the verifier.
+   none it holds. It also holds until the author's launch, named by its digest, has a passing
+   recorded reach check. The engine records and enforces both; the consumer launches the agents.
 
 ### Signing
 

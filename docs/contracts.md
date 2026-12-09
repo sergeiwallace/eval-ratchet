@@ -232,6 +232,7 @@ command = "evalratchet.runners.command:CommandRunner"
 ```python
 class Runner(Protocol):
     name: str                                    # the config key and entry-point name
+    reach_checked: bool                          # True: every trial goes through sandbox.wrap
 
     def __init__(self, settings: dict) -> None: ...   # its [runners.<name>] table
 
@@ -559,7 +560,7 @@ evalratchet fix verdict BASE HEAD --author-id ID --author-family F --verifier-id
                 --verifier-kind human|agent [--verifier-family F] --verdict pass|fail
 evalratchet fix reach [--agent-id ID] [-- PREFIX...]
                                             refuse an agent launch that can read a sealed case
-evalratchet fix gate BASE HEAD --author-id ID --author-family F
+evalratchet fix gate BASE HEAD --author-id ID --author-family F --launch-sha256 SHA
 evalratchet mcp                             serve the MCP tools over stdio (extra mcp)
 ```
 
@@ -618,7 +619,7 @@ Exit codes, fixed:
 | `check_fix_diff` | `base`, `head` | `fix check --json` |
 | `record_fix_verdict` | `base`, `head`, `author_id`, `author_family`, `verifier_id`, `verifier_kind`, `verdict`, `verifier_family?`, `detail?` | `fix verdict --json`: the VerifierVerdict |
 | `check_agent_reach` | `prefix` (the launcher argv), `agent_id?` | `fix reach --json` |
-| `fix_gate` | `base`, `head`, `author_id`, `author_family` | `fix gate --json`; a hold is not an error, its `decision` says so |
+| `fix_gate` | `base`, `head`, `author_id`, `author_family`, `launch_sha256` | `fix gate --json`; a hold is not an error, its `decision` says so |
 
 The CLI and the tools call the same functions (`evalratchet.commands`). Each result carries the
 JSON as text and as structured content. A refusal or error returns the CLI's `{error,
@@ -648,7 +649,7 @@ rerun_comparison(cfg, comparison_id)["verdict"]  # both arms run again from pinn
 from evalratchet import DETERRENCE_SENTENCE, check_fix_diff, record_verdict, fix_gate
 check_fix_diff(cfg, base, head)                     # raises FixDiffRefused naming each path
 record_verdict(cfg, base, head, "fixer", "claude", "reviewer", "agent", "codex", "pass")
-fix_gate(cfg, base, head, "fixer", "claude")["decision"]   # "ship" or "hold"
+fix_gate(cfg, base, head, "fixer", "claude", launch_sha256)["decision"]  # "ship" or "hold"
 ```
 
 A refused `compare_runs` raises the same `Refusal` (or `KeyMismatch`) the CLI reports, after
@@ -681,11 +682,14 @@ The controls below are always on; no config key turns them off.
 
 The eval assets (`evalratchet.integrity.eval_assets`) come from the config: the config file,
 `cases_dir` (every case, fixture, grader spec, sealed case and the anchors under it), each
-`seal.exclude_paths` entry, the source file of every installed grader plugin, and the optional
-list below, whose relative entries resolve from the config's directory. A fix diff may not touch
-an eval asset inside the repository. A trial may write none of them, nor `records_dir` (records,
-verdicts and the signing key), the `evalratchet` package or a runner plugin's source; it may read
-neither `records_dir` nor any sealed case but its own (`protected_targets`).
+`seal.exclude_paths` entry, the whole top-level package (or module) of every installed grader
+plugin, and the optional list below, whose relative entries resolve from the config's directory. A
+fix diff may not touch an eval asset inside the repository, under the path as configured or the
+target it resolves to, so repointing a symlink such as `cases_dir` is refused too. An asset outside
+the repository cannot change in its diff and is listed in `outside_repo` of the check's payload
+rather than dropped. A trial may write none of them, nor `records_dir` (records, verdicts and the
+signing key), the `evalratchet` package or a runner plugin's package; it may read neither
+`records_dir` nor any sealed case but its own (`protected_targets`).
 
 ```toml
 [integrity]
@@ -703,9 +707,16 @@ cannot run, and a launch given no protected paths. The `command` runner runs its
 the same trial sandbox (the clone and `HOME` read-write; the system directories, the directories
 of its executable and its `requires` executables, and `[runners.command] ro_paths` read-only;
 `rw_paths` read-write, which the check refuses when one covers a protected path), so
-a host where bwrap cannot build a namespace refuses every round. The `inspect` runner runs the
-Inspect process in the same sandbox (section 3.3), and the Claude Code runners are probed in their
-agent sandbox. `TrialWorkspace.protected` carries the paths; the engine always sets it.
+a host where bwrap cannot build a namespace refuses every round. Before a command trial with
+`rw_paths` starts, every multiply-linked file under them is matched by device and inode against
+the files under the protected write paths, and a hard link to a protected file refuses the round
+(at most 100000 files are walked per root; past that the trial is refused as uncheckable). The
+`inspect` runner runs the Inspect process in the same sandbox (section 3.3), and the Claude Code
+runners are probed in their agent sandbox. `TrialWorkspace.protected` carries the paths; the
+engine always sets it. The engine refuses a runner plugin whose class does not set
+`reach_checked = True`, the runner's declaration that it launches every trial through
+`evalratchet.sandbox.wrap`. A runner plugin is code loaded into the engine's own process, so
+this catches a runner that omits the check, not a hostile one.
 
 ### 11.3 Signed records
 
@@ -746,18 +757,23 @@ consumer launches them, so the consumer must run this check on the launch it wil
 starts the agent.
 
 With `--agent-id ID` the result is recorded, a refusal included, as a `ReachResult`
-(`reach/<agent_id>/<result_id>.json`): `result_id`, `agent_id`, `prefix`, `protected_sha256` (the
+(`reach/<agent_id>/<result_id>.json`): `result_id`, `agent_id`, `prefix`, `launch_sha256` (the
+SHA-256 of the canonical JSON of `prefix`, also in the command's payload), `protected_sha256` (the
 SHA-256 of the canonical JSON of the protected write and read paths probed), `passed`, `reason`
-(the refusal, at most 500 characters) and `recorded_at`.
+(the refusal, at most 500 characters) and `recorded_at`. The result names a launch, not a diff:
+the probe runs before the fix exists. The consumer must start the agent under exactly the prefix
+it probed; the engine cannot see the launch, only the digest the consumer passes to the gate.
 
-`evalratchet fix gate BASE HEAD --author-id ID --author-family F` reads the author's latest
-recorded reach result and applies the cross-family rule to the verdicts on that exact diff. A
-verdict counts only when its verifier is not the author and is a human or names a model family
-other than the author's. A failed reach result against the current protected paths, or any
-counted `fail`, refuses the fix (exit 2). With no reach result for the author, or only one
-probed against a different protected set, the decision is `hold` (exit 3) whatever the verdicts
-say. Otherwise a counted `pass` gives `decision = ship` (exit 0), and with none the decision is
-`hold`. The payload carries `reach_result`. The engine never launches the verifier.
+`evalratchet fix gate BASE HEAD --author-id ID --author-family F --launch-sha256 SHA` reads the
+author's latest reach result for the launch `SHA` names and applies the cross-family rule to the
+verdicts on that exact diff. A verdict counts only when it was recorded for this author id and
+family, its verifier is not the author, and the verifier is a human or names a model family other
+than the author's. A failed reach result for that launch against the current protected paths, or
+any counted `fail`, refuses the fix (exit 2). With no reach result for that author and launch, or
+only one probed against a different protected set, the decision is `hold` (exit 3) whatever the
+verdicts say. Otherwise a counted `pass` gives `decision = ship` (exit 0), and with none the
+decision is `hold`. The payload carries `reach_result`. The engine never launches the verifier.
+
 
 ### 11.5 Re-running the deciding comparison
 
@@ -766,15 +782,17 @@ decides from the fresh runs alone. Each arm runs over every case it ran before, 
 trial count, from its recorded `harness_commit` and `artifact_digest`, as a run with `purpose =
 rerun` and the comparison's id; such a run is never selected as a baseline. A case whose
 comparability key the current config would not reproduce (its case set included) refuses the
-re-run before any trial starts (exit 2). A refused comparison, or one that measures a plugin, has
-nothing to re-run and is refused too. The stored comparison is not changed.
+re-run before any trial starts (exit 2). Both stored runs' chains and signatures are verified
+first, and any break refuses the re-run (exit 2) before a stored field is used. A refused
+comparison, or one that measures a plugin, has nothing to re-run and is refused too. The stored
+comparison is not changed.
 
-The result is `comparison_id`, `stored_verdict`, `verdict`, `promotable`, `agrees` (whether the
-two verdicts match), `rerun_run_ids` and the four case lists of the fresh pair. Waivers filed on
-the comparison still apply. A suspected regression gives `hold-for-confirmation`, which this
-command does not confirm. The exit code follows `verdict` as for `compare`. Promotion acts only on
-a re-run whose verdict is `keep` or a promotable `keep-with-waiver`, so a record a writer could
-have forged never decides a promotion on its own.
+The result is `comparison_id`, `stored_verdict`, `verdict`, `promotable`, `agrees` (whether the two
+verdicts match), `rerun_run_ids` and the four case lists of the fresh pair. No waiver applies: a
+waiver names the stored runs, not the fresh ones. A suspected regression gives `hold-for-
+confirmation`, which this command does not confirm. The exit code follows `verdict` as for
+`compare`. Promotion acts only on a re-run whose verdict is `keep`, so a record a writer could have
+forged never decides a promotion on its own.
 
 ## 12. Traces
 
@@ -795,5 +813,9 @@ Field paths are dotted with `[]` for list elements. The default allowlist keeps 
 `message.role`, `message.model`, `message.stop_reason`, `message.content[].type`,
 `message.content[].name` (tool names), `message.content[].is_error` and the token counts under
 `usage` and `message.usage`. `--allow` adds paths such as `message.content[].text`; each added
-value is scanned like the rest. Without the extra the command refuses (exit 2) and names the
-install line.
+value is scanned like the rest and also matched against fixed patterns (a token of 24 or more
+characters from `[A-Za-z0-9+/=_.~-]` holding a letter and a digit, or a URL with a password before
+its host), and any match drops the span with the detector `long opaque token` or `URL with a
+password`. Both detectors are heuristics over known formats: they make a leak less likely and do
+not prove there is none, so an added path is for text you would accept the reader seeing. Without
+the extra the command refuses (exit 2) and names the install line.
