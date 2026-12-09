@@ -109,6 +109,29 @@ def test_given_two_equal_values_when_redacted_then_their_hashes_match() -> None:
     assert first == second and HASH.match(first)
 
 
+@pytest.mark.parametrize(
+    ("label", "text"),
+    [
+        ("novel token", "the session cookie is " + "q8Rk2LmZ" + "7vXp4NcT" + "9wYb3HdF"),
+        ("url password", "clone from https://deploy:" + "hunter2" + "@git.example.invalid/r"),
+    ],
+)
+def test_given_an_allowed_text_field_that_the_scanner_misses_when_redacted_then_the_span_is_dropped(
+    label: str, text: str
+) -> None:
+    from evalratchet.traces import redact_transcript
+
+    line = json.dumps(
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+    )
+    allow = DEFAULT_ALLOW | {"message.content[].text"}
+    data = redact_transcript([line], allow, scan=lambda texts: [])
+    assert data["dropped"] == 1, label
+    assert text not in json.dumps(data)
+    safe = json.dumps({"type": "assistant", "message": {"model": "claude-sonnet-4-5-20250929"}})
+    assert redact_transcript([safe], allow, scan=lambda texts: [])["kept"] == 1
+
+
 def test_given_nested_allow_paths_when_prefixed_then_list_containers_are_walked() -> None:
     assert {"message", "message.content", "message.content[]", "tools"} <= prefixes(DEFAULT_ALLOW)
 

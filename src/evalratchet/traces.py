@@ -3,7 +3,11 @@
 Each transcript line is one span. A field on the allowlist keeps its value; every other value is
 replaced by `sha256:<hex>` of its canonical JSON, so two spans can still be compared without
 their content. Every kept string is run through detect-secrets (extra `traces`); a span with any
-hit is dropped whole and only its line number and the detector types are reported. A line that
+hit is dropped whole and only its line number and the detector types are reported. A value kept
+only because the caller allowed its path (free text such as `message.content[].text`) also
+passes fixed patterns that drop any long token mixing letters and digits and any URL carrying a
+password, so a credential in a format detect-secrets does not know is dropped too. Both are
+heuristics over formats: they lower the chance of a leak, they do not prove its absence. A line that
 is not JSON, or whose `type` the reader does not know, is quarantined the same way: its content
 never reaches the output.
 
@@ -14,6 +18,7 @@ name of each content block.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -56,6 +61,24 @@ INSTALL = "uv tool install 'evalratchet[traces]'"
 _NO_NETWORK_FILTER = "detect_secrets.filters.common.is_ignored_due_to_verification_policies"
 
 Scanner = Callable[[list[str]], list[str]]
+
+# Fixed patterns for caller-allowed values: an opaque token (24+ characters of a token alphabet
+# with both a letter and a digit) or a URL with user:password before its host.
+_TOKEN = re.compile(r"[A-Za-z0-9+/=_.~-]{24,}")
+_URL_PASSWORD = re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+LONG_TOKEN, URL_PASSWORD = "long opaque token", "URL with a password"
+
+
+def fixed_patterns(texts: list[str]) -> list[str]:
+    """The fixed-pattern detectors that fire on any of the strings."""
+    types: set[str] = set()
+    for text in texts:
+        if _URL_PASSWORD.search(text):
+            types.add(URL_PASSWORD)
+        for token in _TOKEN.findall(text):
+            if re.search(r"[A-Za-z]", token) and re.search(r"[0-9]", token):
+                types.add(LONG_TOKEN)
+    return sorted(types)
 
 
 def detect_secrets_scanner() -> Scanner:
@@ -111,26 +134,34 @@ def prefixes(allow: Iterable[str]) -> frozenset[str]:
 
 
 def redact(
-    value: Any, allow: frozenset[str], inner: frozenset[str], kept: list[str], path: str = ""
+    value: Any,
+    allow: frozenset[str],
+    inner: frozenset[str],
+    kept: list[str],
+    path: str = "",
+    free: list[str] | None = None,
 ) -> Any:
     """Keep allowlisted leaves, recurse only toward them, hash everything else whole.
 
-    Every kept leaf and every key on the way to one is appended to `kept` for the scanner.
+    Every kept leaf and every key on the way to one is appended to `kept` for the scanner; a kept
+    leaf outside `DEFAULT_ALLOW` is also appended to `free` for the fixed patterns.
     """
     if path in allow and not isinstance(value, dict | list):
         if value is not None:
             kept.append(str(value))
+            if free is not None and path not in DEFAULT_ALLOW:
+                free.append(str(value))
         return value
     if path and path not in inner:
         return digest(value)
     if isinstance(value, dict):
         kept.extend(str(k) for k in value)
         return {
-            k: redact(v, allow, inner, kept, f"{path}.{k}" if path else str(k))
+            k: redact(v, allow, inner, kept, f"{path}.{k}" if path else str(k), free)
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [redact(v, allow, inner, kept, f"{path}[]") for v in value]
+        return [redact(v, allow, inner, kept, f"{path}[]", free) for v in value]
     return digest(value)
 
 
@@ -154,8 +185,9 @@ def redact_transcript(
             counts["quarantined"] += 1
             continue
         kept: list[str] = []
-        span = redact(event, allow, inner, kept)
-        hits = scanner(kept) if kept else []
+        free: list[str] = []
+        span = redact(event, allow, inner, kept, free=free)
+        hits = sorted({*(scanner(kept) if kept else []), *fixed_patterns(free)})
         if hits:
             spans.append({"line": lineno, "dropped": "secret-scanner hit", "detectors": hits})
             counts["dropped"] += 1
