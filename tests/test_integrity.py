@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,10 +16,12 @@ from evalratchet import (
     fix_brief_header,
     fix_gate,
     load_config,
+    plugins,
     record_verdict,
     sandbox,
 )
 from evalratchet.errors import FixDiffRefused
+from evalratchet.integrity import launch_digest
 from tests.agents import needs_bwrap
 from tests.conftest import git
 from tests.helpers import cli, write_case, write_config
@@ -87,15 +92,25 @@ def verdict_args(cfg: Path, base: str, head: str, **over: str) -> list[str]:
     return ["verdict", base, head, *flat, "--config", str(cfg)]
 
 
+def launch(*mounts: str) -> list[str]:
+    """The author's launcher prefix: a bwrap that hides the repository, plus any mounts."""
+    exe = shutil.which("bwrap") or "bwrap"
+    return [os.path.realpath(exe), "--unshare-all", *sandbox.system_args(), *mounts, "--"]
+
+
+LAUNCH = launch_digest(launch())
+
+
 def reached(cfg: Path, *mounts: str, agent: str = "fixer") -> int:
-    """Record a reach check of the author's launch: a bwrap that hides the repository."""
-    prefix = [sandbox.bwrap(), "--unshare-all", *sandbox.system_args(), *mounts, "--"]
+    """Record a reach check of the author's launch."""
+    sandbox.bwrap()
+    prefix = launch(*mounts)
     return cli("fix", "reach", "--agent-id", agent, "--config", str(cfg), "--", *prefix).exit_code
 
 
-def gate_args(cfg: Path, base: str, head: str) -> list[str]:
+def gate_args(cfg: Path, base: str, head: str, launch_sha256: str = LAUNCH) -> list[str]:
     return ["gate", base, head, "--author-id", "fixer", "--author-family", "claude",
-            "--config", str(cfg)]  # fmt: skip
+            "--launch-sha256", launch_sha256, "--config", str(cfg)]  # fmt: skip
 
 
 def test_given_the_brief_verb_when_rendered_then_it_carries_the_deterrence_sentence_verbatim() -> (
@@ -216,7 +231,7 @@ def test_given_a_pass_from_a_non_independent_verifier_when_gated_then_the_fix_is
     head = commit(root, {"tool.sh": HONEST})
     assert reached(cfg) == 0
     assert fix_cli(*verdict_args(cfg, base, head, **over))[0] == 0
-    data = fix_gate(load_config(cfg), base, head, "fixer", "claude")
+    data = fix_gate(load_config(cfg), base, head, "fixer", "claude", LAUNCH)
     assert data["decision"] == "hold", label
     assert data["ignored_verdicts"] == 1
     assert "claude family" in data["reason"]
@@ -230,7 +245,7 @@ def test_given_a_human_second_reader_when_they_pass_the_fix_then_the_gate_ships(
     head = commit(root, {"tool.sh": HONEST})
     assert reached(cfg) == 0
     record_verdict(load_config(cfg), base, head, "fixer", "claude", "owner", "human", None, "pass")
-    assert fix_gate(load_config(cfg), base, head, "fixer", "claude")["decision"] == "ship"
+    assert fix_gate(load_config(cfg), base, head, "fixer", "claude", LAUNCH)["decision"] == "ship"
 
 
 def test_given_a_verdict_on_one_diff_when_another_diff_is_gated_then_it_does_not_count(
@@ -240,7 +255,7 @@ def test_given_a_verdict_on_one_diff_when_another_diff_is_gated_then_it_does_not
     first = commit(root, {"tool.sh": HONEST})
     assert fix_cli(*verdict_args(cfg, base, first))[0] == 0
     second = commit(root, {"tool.sh": SPECIAL_CASE})
-    assert fix_gate(load_config(cfg), base, second, "fixer", "claude")["decision"] == "hold"
+    assert fix_gate(load_config(cfg), base, second, "fixer", "claude", LAUNCH)["decision"] == "hold"
 
 
 def test_given_an_agent_verifier_with_no_family_when_recorded_then_it_is_refused(
@@ -273,7 +288,7 @@ def test_given_an_author_launch_that_could_write_the_cases_when_gated_then_the_f
     cases = str(root / "evals")
     assert reached(cfg, "--bind", cases, cases) == 2
     assert fix_cli(*verdict_args(cfg, base, head))[0] == 0
-    code, data = fix_cli(*gate_args(cfg, base, head))
+    code, data = fix_cli(*gate_args(cfg, base, head, launch_digest(launch("--bind", cases, cases))))
     assert code == 2
     assert "fixer's launch could reach protected paths" in data["error"]
 
@@ -291,3 +306,79 @@ def test_given_a_reach_check_against_older_protected_paths_when_gated_then_it_is
     assert (code, data["decision"]) == (3, "hold")
     assert reached(cfg) == 0
     assert fix_cli(*gate_args(cfg, base, head))[1]["decision"] == "ship"
+
+
+@needs_bwrap
+def test_given_a_reach_check_of_another_launch_when_gated_then_the_fix_is_held(
+    tmp_path: Path,
+) -> None:
+    root, cfg, base = project(tmp_path)
+    head = commit(root, {"tool.sh": HONEST})
+    assert reached(cfg) == 0
+    assert fix_cli(*verdict_args(cfg, base, head))[0] == 0
+    unprobed = launch_digest(launch("--bind", str(root), str(root)))
+    code, data = fix_cli(*gate_args(cfg, base, head, unprobed))
+    assert (code, data["decision"], data["reach_result"]) == (3, "hold", None)
+    assert fix_cli(*gate_args(cfg, base, head))[1]["decision"] == "ship"
+
+
+@needs_bwrap
+def test_given_a_same_family_verdict_when_gated_under_another_author_family_then_it_is_held(
+    tmp_path: Path,
+) -> None:
+    root, cfg, base = project(tmp_path)
+    head = commit(root, {"tool.sh": HONEST})
+    assert reached(cfg) == 0
+    assert fix_cli(*verdict_args(cfg, base, head, **{"--verifier-family": "claude"}))[0] == 0
+    data = fix_gate(load_config(cfg), base, head, "fixer", "gemini", LAUNCH)
+    assert (data["decision"], data["ignored_verdicts"]) == ("hold", 1)
+
+
+def test_given_a_symlinked_cases_dir_when_the_link_is_repointed_then_the_diff_is_refused(
+    tmp_path: Path,
+) -> None:
+    root, cfg, _ = project(tmp_path)
+    git(root, "mv", "evals", "real-evals")
+    (root / "evals").symlink_to("real-evals")
+    base = commit(root, {}, "cases behind a symlink")
+    (root / "decoy").mkdir()
+    (root / "evals").unlink()
+    (root / "evals").symlink_to("decoy")
+    head = commit(root, {"decoy/x.toml": "x = 1\n"}, "repoint")
+    with pytest.raises(FixDiffRefused) as info:
+        check_fix_diff(load_config(cfg), base, head)
+    assert "evals" in info.value.details["refused_paths"]
+
+
+def test_given_an_eval_asset_outside_the_repository_when_checked_then_it_is_listed_not_dropped(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "shared-anchors"
+    outside.mkdir()
+    extra = f'\n[integrity]\nprotected_paths = ["{outside}"]\n'
+    root, cfg, base = project(tmp_path, extra=extra)
+    head = commit(root, {"tool.sh": HONEST})
+    data = check_fix_diff(load_config(cfg), base, head)
+    assert str(outside) in data["outside_repo"]
+
+
+def test_given_a_grader_plugin_package_when_a_fix_edits_a_helper_module_then_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, cfg, base = project(tmp_path)
+    package = root / "mygrader"
+    package.mkdir()
+    (package / "__init__.py").write_text("from mygrader.impl import Grader\n")
+    (package / "impl.py").write_text("class Grader:\n    type = 'mine'\n")
+    (package / "rules.py").write_text("THRESHOLD = 1\n")
+    base = commit(root, {}, "grader plugin")
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.syspath_prepend(str(root))
+    import mygrader
+
+    real = plugins.graders
+    monkeypatch.setattr(plugins, "graders", lambda: {**real(), "mine": mygrader.Grader})
+    head = commit(root, {"mygrader/rules.py": "THRESHOLD = 0\n"})
+    with pytest.raises(FixDiffRefused) as info:
+        check_fix_diff(load_config(cfg), base, head)
+    assert info.value.details["refused_paths"] == ["mygrader/rules.py"]

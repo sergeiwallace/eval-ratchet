@@ -256,12 +256,14 @@ def record_verdict(
     return rec.model_dump(mode="json"), text, EXIT_OK
 
 
-def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: str) -> Outcome:
+def fix_gate(
+    cfg: Config, base: str, head: str, author_id: str, author_family: str, launch_sha256: str
+) -> Outcome:
     """Exit 0 (ship) with a passing independent verdict, 3 (hold) with none."""
     from evalratchet.integrity import SHIP
     from evalratchet.integrity import fix_gate as gate
 
-    data = gate(cfg, base, head, author_id, author_family)
+    data = gate(cfg, base, head, author_id, author_family, launch_sha256)
     code = EXIT_OK if data["decision"] == SHIP else EXIT_HOLD
     return data, f"{data['decision']}: {data['reason']}", code
 

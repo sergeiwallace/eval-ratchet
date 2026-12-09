@@ -7,6 +7,11 @@
       "title": "Agent Id",
       "type": "string"
     },
+    "launch_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Launch Sha256",
+      "type": "string"
+    },
     "passed": {
       "title": "Passed",
       "type": "boolean"
@@ -50,6 +55,7 @@
     "result_id",
     "agent_id",
     "prefix",
+    "launch_sha256",
     "protected_sha256",
     "passed",
     "recorded_at"

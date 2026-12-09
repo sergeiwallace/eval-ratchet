@@ -490,6 +490,7 @@ class ReachResult(Record):
     result_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     agent_id: str = Field(min_length=1)
     prefix: list[str]
+    launch_sha256: Sha256  # the canonical JSON of `prefix`; the gate names the launch by it
     protected_sha256: Sha256  # the protected set probed; a changed set needs a new probe
     passed: bool
     reason: str = Field(default="", max_length=DETAIL_MAX)

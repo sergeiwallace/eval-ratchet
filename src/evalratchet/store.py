@@ -97,8 +97,8 @@ class Store:
     def write_reach(self, result: ReachResult) -> Path:
         return self.write_json(self.reach_dir(result.agent_id) / f"{result.result_id}.json", result)
 
-    def latest_reach(self, agent_id: str) -> ReachResult | None:
-        """The agent's most recent `fix reach` result, or None when none was recorded."""
+    def latest_reach(self, agent_id: str, launch_sha256: str) -> ReachResult | None:
+        """The agent's most recent `fix reach` result for that launch prefix, or None."""
         folder = self.reach_dir(agent_id)
         found = []
         for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
@@ -106,7 +106,7 @@ class Store:
                 found.append(ReachResult.model_validate_json(path.read_text("utf-8")))
             except ValidationError as exc:
                 raise ChainBroken(f"reach result {path.name} does not load: {exc}") from exc
-        found = [r for r in found if r.agent_id == agent_id]
+        found = [r for r in found if (r.agent_id, r.launch_sha256) == (agent_id, launch_sha256)]
         return max(found, key=lambda r: (r.recorded_at, r.result_id), default=None)
 
     def verdict_dir(self, diff_sha256: str) -> Path:

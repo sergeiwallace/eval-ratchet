@@ -189,11 +189,16 @@ def build_server(config: Path | None = None) -> MCPServer:
     @server.tool(
         description=(
             "Whether a loop-4 fix may ship: decision ship with a passing verdict from a verifier "
-            "that is not the author and not of the author's model family, hold with none."
+            "that is not the author and not of the author's model family and a passing reach "
+            "check of the author's launch (launch_sha256 from check_agent_reach), hold otherwise."
         )
     )
-    def fix_gate(base: str, head: str, author_id: str, author_family: str) -> CallToolResult:
-        return _result(lambda: commands.fix_gate(load(), base, head, author_id, author_family))
+    def fix_gate(
+        base: str, head: str, author_id: str, author_family: str, launch_sha256: str
+    ) -> CallToolResult:
+        return _result(
+            lambda: commands.fix_gate(load(), base, head, author_id, author_family, launch_sha256)
+        )
 
     return server
 

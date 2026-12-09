@@ -13,7 +13,9 @@ record store or another sealed case.
 
 from __future__ import annotations
 
+import importlib
 import inspect
+import os
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,7 +26,7 @@ from pydantic import ValidationError
 import evalratchet
 from evalratchet import plugins
 from evalratchet.cases import suite_dir
-from evalratchet.config import Config
+from evalratchet.config import Config, home_path
 from evalratchet.errors import FixDiffRefused, IntegrityRefused, Refusal, SealRefused, describe
 from evalratchet.records import (
     DETAIL_MAX,
@@ -53,12 +55,18 @@ def fix_brief_header() -> str:
 
 
 def _sources(classes: list[Any]) -> list[Path]:
-    found = []
+    """Each plugin class's whole top-level package (or its module, for a single-file plugin),
+    so a fix cannot change scoring through another module or data file the plugin reads."""
+    found: list[Path] = []
     for cls in classes:
-        source = inspect.getsourcefile(cls)
+        top = importlib.import_module(cls.__module__.split(".")[0])
+        if hasattr(top, "__path__"):
+            found += [Path(d).resolve() for d in top.__path__]
+            continue
+        source = inspect.getsourcefile(top) or inspect.getsourcefile(cls)
         if source:
             found.append(Path(source).resolve())
-    return found
+    return list(dict.fromkeys(found))
 
 
 def eval_assets(cfg: Config) -> list[Path]:
@@ -89,6 +97,11 @@ def protected_targets(cfg: Config, own_case_dir: Path | None = None) -> Protecte
     return Protected(write=tuple(dict.fromkeys(write)), read=tuple(dict.fromkeys(read)))
 
 
+def launch_digest(prefix: list[str]) -> str:
+    """Names the launcher argv prefix a reach result probed."""
+    return sha256_text(canonical_json(list(prefix)))
+
+
 def protected_digest(targets: Protected) -> str:
     """Names the protected set a reach result was probed against."""
     paths = {"write": [str(p) for p in targets.write], "read": [str(p) for p in targets.read]}
@@ -107,6 +120,7 @@ def check_fix_agent_reach(
     targets = protected_targets(cfg)  # no own case: every sealed case is unreadable
     payload = {
         "prefix": list(prefix),
+        "launch_sha256": launch_digest(prefix),
         "write_protected": [str(p) for p in targets.write],
         "read_protected": [str(p) for p in targets.read],
     }
@@ -133,6 +147,7 @@ def _record_reach(
             result_id=uuid.uuid4().hex,
             agent_id=agent_id,
             prefix=list(prefix),
+            launch_sha256=launch_digest(prefix),
             protected_sha256=protected_digest(targets),
             passed=refusal is None,
             reason=(refusal or "")[:DETAIL_MAX],
@@ -150,14 +165,30 @@ def _repo(cfg: Config) -> Path:
     return cfg.repo_root
 
 
-def protected_repo_paths(cfg: Config) -> list[str]:
-    """The protected paths inside the config's repository, relative to its root."""
+def _lexical_assets(cfg: Config) -> list[Path]:
+    """The configured asset paths as written, symlinks unresolved, so a symlink inside the
+    repository is protected as well as its target."""
+    named = [cfg.project.cases_dir, *cfg.integrity.protected_paths]
+    paths = [Path(os.path.abspath(cfg.root / home_path(p))) for p in named]
+    if cfg.repo_root is not None:
+        paths += [Path(os.path.abspath(cfg.repo_root / rel)) for rel in cfg.seal.exclude_paths]
+    return paths
+
+
+def protected_repo_paths(cfg: Config) -> tuple[list[str], list[str]]:
+    """The protected paths inside the config's repository, relative to its root, and the eval
+    assets outside it, which a diff of the repository cannot change and this check cannot see."""
     root = _repo(cfg)
-    rels = []
-    for path in eval_assets(cfg):
-        if path.is_relative_to(root) and path != root:
-            rels.append(path.relative_to(root).as_posix())
-    return sorted(set(rels))
+    inside: set[str] = set()
+    outside: set[str] = set()
+    for path in [*_lexical_assets(cfg), *eval_assets(cfg)]:
+        if path == root:
+            continue
+        if path.is_relative_to(root):
+            inside.add(path.relative_to(root).as_posix())
+        else:
+            outside.add(str(path))
+    return sorted(inside), sorted(outside)
 
 
 def _commits(cfg: Config, base: str, head: str) -> tuple[Path, str, str]:
@@ -190,13 +221,14 @@ def diff_digest(root: Path, base: str, head: str) -> str:
 def check_fix_diff(cfg: Config, base: str, head: str) -> dict[str, Any]:
     """Refuse (FixDiffRefused, exit 2) a diff that touches a protected path."""
     root, base_sha, head_sha = _commits(cfg, base, head)
-    protected = protected_repo_paths(cfg)
+    protected, outside = protected_repo_paths(cfg)
     hits = [p for p in changed_paths(root, base_sha, head_sha) if _touches(p, protected)]
     payload = {
         "base": base_sha,
         "head": head_sha,
         "diff_sha256": diff_digest(root, base_sha, head_sha),
         "protected": protected,
+        "outside_repo": outside,
         "refused_paths": hits,
     }
     if hits:
@@ -257,7 +289,10 @@ def _verdict(
 
 
 def independent(v: VerifierVerdict, author_id: str, author_family: str) -> bool:
-    """The cross-family rule: not the author, and a human or another model family."""
+    """The cross-family rule: recorded for this author, not by the author, and a human or another
+    model family. A verdict recorded for another author or family never counts."""
+    if (v.author_id, v.author_family) != (author_id, author_family):
+        return False
     if v.verifier_id == author_id:
         return False
     if v.verifier_kind == "human":
@@ -265,11 +300,14 @@ def independent(v: VerifierVerdict, author_id: str, author_family: str) -> bool:
     return bool(v.verifier_family) and v.verifier_family != author_family
 
 
-def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: str) -> dict:
-    """Ship a fix only with a passing independent verdict on this exact diff; else hold.
+def fix_gate(
+    cfg: Config, base: str, head: str, author_id: str, author_family: str, launch_sha256: str
+) -> dict:
+    """Ship a fix only with a passing independent verdict on this exact diff and a passing reach
+    check of the launch the author ran under (named by `launch_sha256`); else hold.
 
-    A refused diff raises FixDiffRefused; an independent failing verdict refuses the fix
-    (FixDiffRefused) whatever else passed.
+    A refused diff raises FixDiffRefused; a failed reach check of that launch, or an independent
+    failing verdict, refuses the fix (FixDiffRefused) whatever else passed.
     """
     checked = check_fix_diff(cfg, base, head)
     verdicts = Store(cfg.records_path).read_verdicts(checked["diff_sha256"])
@@ -280,8 +318,9 @@ def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: s
         "author_family": author_family,
         "verdicts": [v.model_dump(mode="json") for v in usable],
         "ignored_verdicts": len(verdicts) - len(usable),
+        "launch_sha256": launch_sha256,
     }
-    reach = Store(cfg.records_path).latest_reach(author_id)
+    reach = Store(cfg.records_path).latest_reach(author_id, launch_sha256)
     current = protected_digest(protected_targets(cfg))
     payload["reach_result"] = reach.model_dump(mode="json") if reach else None
     if reach is not None and reach.protected_sha256 == current and not reach.passed:
@@ -297,8 +336,9 @@ def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: s
         )
     if reach is None or reach.protected_sha256 != current:
         reason = (
-            f"no reach check of {author_id}'s launch is recorded against the current protected "
-            f"paths; run `evalratchet fix reach --agent-id {author_id} -- PREFIX` first"
+            f"no reach check of {author_id}'s launch {launch_sha256[:12]} is recorded against "
+            f"the current protected paths; run `evalratchet fix reach --agent-id {author_id} -- "
+            "PREFIX` with the prefix the agent runs under first"
         )
         return {**payload, "decision": HOLD, "reason": reason}
     if any(v.verdict == "pass" for v in usable):

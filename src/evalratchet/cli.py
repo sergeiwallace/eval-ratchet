@@ -367,12 +367,21 @@ def fix_gate(
     head: HeadArg,
     author_id: AuthorId,
     author_family: AuthorFamily,
+    launch_sha256: Annotated[
+        str,
+        typer.Option(
+            "--launch-sha256", help="The launch_sha256 `fix reach` printed for the author's launch."
+        ),
+    ],
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Exit 0 to ship, 3 to hold (no independent verdict), 2 when refused."""
+    """Exit 0 to ship, 3 to hold (no independent verdict or reach check), 2 when refused."""
     _execute(
-        as_json, lambda: commands.fix_gate(_load(config), base, head, author_id, author_family)
+        as_json,
+        lambda: commands.fix_gate(
+            _load(config), base, head, author_id, author_family, launch_sha256
+        ),
     )
 
 
