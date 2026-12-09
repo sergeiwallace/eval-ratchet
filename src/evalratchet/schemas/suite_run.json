@@ -57,6 +57,18 @@
       "default": null,
       "title": "Comparison Id"
     },
+    "confirmation_attempt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Confirmation Attempt"
+    },
     "control_of": {
       "anyOf": [
         {

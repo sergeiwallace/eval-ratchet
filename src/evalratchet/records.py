@@ -189,6 +189,9 @@ class SuiteRun(Record):
     comparison_id: str | None = None
     negative_control_run_id: str | None = None  # the control suite's run for this candidate
     ablation_clause: str | None = None  # for an ablation run: the clause it leaves out
+    # For a confirmation run: the one `--confirm` launch it came from, shared by both arms, so
+    # arms from two attempts never pair.
+    confirmation_attempt: str | None = None
     control_of: str | None = None  # for a no-plugin arm (`<run_id>-without`): its with-arm run
 
 

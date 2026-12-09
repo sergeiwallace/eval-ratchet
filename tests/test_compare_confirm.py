@@ -118,6 +118,22 @@ def test_given_a_confirmation_run_when_compared_then_a_regression_is_confirmed_o
     assert code == {"revert": 4, "keep": 0}[verdict]
 
 
+def test_given_two_confirmation_attempts_with_mismatched_completion_when_compared_then_only_one_attempts_pair_decides(
+    tmp_path: Path,
+) -> None:
+    cfg, store = compare_project(tmp_path)
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "pff"}, arm="candidate", minute=5)
+    conf = {"purpose": "confirmation", "comparison_id": "base__cand"}
+    fixture_run(store, "b1", {"a": "p" * 10}, minute=10, confirmation_attempt="a1", **conf)
+    fixture_run(store, "c1", {"a": "f" * 10}, arm="candidate", minute=10, confirmation_attempt="a1", **conf)  # fmt: skip
+    fixture_run(store, "b2", {"a": "f" * 10}, minute=20, confirmation_attempt="a2", **conf)
+    fixture_run(store, "c2", {"a": "f" * 10}, arm="candidate", minute=20, state="invalid", confirmation_attempt="a2", **conf)  # fmt: skip
+    code, data = compare(cfg, "base", "cand")
+    assert (code, data["verdict"]) == (4, "revert")
+    assert data["confirmation_run_ids"] == ["b1", "c1"]
+
+
 def test_given_the_confirmation_rule_when_evaluated_then_improvements_are_confirmed_symmetrically() -> (
     None
 ):

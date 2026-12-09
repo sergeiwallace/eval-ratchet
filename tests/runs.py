@@ -48,6 +48,8 @@ def fixture_run(
     """
     if arm == "candidate" and dimension is None:
         dimension = "harness_commit"
+    if purpose == "confirmation":
+        run_fields.setdefault("confirmation_attempt", "attempt-1")
     commit = COMMIT_B if arm == "candidate" else COMMIT_A
     k = trial_count or max(len(v) for v in outcomes.values())
     started = NOW + timedelta(minutes=minute)

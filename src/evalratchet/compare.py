@@ -19,6 +19,7 @@ symmetrically. A confirmed regression returns revert.
 from __future__ import annotations
 
 import re
+import secrets
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -396,15 +397,21 @@ def decide(
     return "revert", False, None
 
 
-def _latest_complete(runs: list[SuiteRun], arm: str) -> SuiteRun | None:
-    found = [r for r in runs if r.arm == arm and r.state == "complete"]
-    return max(found, key=_recency) if found else None
+def _latest_attempt(runs: list[SuiteRun]) -> tuple[SuiteRun, SuiteRun] | None:
+    """The newest `--confirm` attempt whose baseline and candidate arms both completed."""
+    attempts: dict[str, dict[str, SuiteRun]] = defaultdict(dict)
+    for r in runs:
+        if r.confirmation_attempt and r.state == "complete":
+            attempts[r.confirmation_attempt][r.arm] = r
+    pairs = [(a["baseline"], a["candidate"]) for a in attempts.values() if len(a) == 2]
+    return max(pairs, key=lambda p: max(_recency(p[0]), _recency(p[1]))) if pairs else None
 
 
 def existing_confirmation(
     store: Store, cid: str, base: Arm, cand: Arm, cases: list[str]
 ) -> tuple[Arm, Arm] | None:
-    """The latest complete confirmation pair launched for this comparison, checked.
+    """The latest complete confirmation pair launched for this comparison, checked; both arms
+    must come from one `--confirm` attempt.
 
     Each arm must reproduce its original's key for every case it ran, and the pair must cover
     every suspected case; otherwise there is no confirmation yet.
@@ -417,7 +424,8 @@ def existing_confirmation(
         c_run = max(paired, key=_recency) if paired else None
         b_run = siblings[c_run.run_id] if c_run else None
     else:
-        b_run, c_run = _latest_complete(mains, "baseline"), _latest_complete(mains, "candidate")
+        found = _latest_attempt(mains)
+        b_run, c_run = found if found else (None, None)
     if b_run is None or c_run is None:
         return None
     pair = (
@@ -448,6 +456,7 @@ def launch_confirmation(
     delta's two arms come from one launch per trial, so one run confirms both.
     """
     store = Store(cfg.records_path)
+    attempt = f"{cid}-{secrets.token_hex(4)}"
     if plugin_delta(base, cand):
         first = cand.keys[cases[0]]
         prep = prepare_run(
@@ -464,6 +473,7 @@ def launch_confirmation(
             full_case_set=True,
             expect_keys={c: cand.keys[c] for c in cases},
         )
+        prep.run = prep.run.model_copy(update={"confirmation_attempt": attempt})
         (with_run,) = execute_runs([prep])
         return (
             load_arm(store, control_run_id(with_run.run_id), "without confirmation"),
@@ -491,6 +501,8 @@ def launch_confirmation(
                 expect_keys={c: arm.keys[c] for c in cases},
             )
         )
+    for prep in preps:
+        prep.run = prep.run.model_copy(update={"confirmation_attempt": attempt})
     b_run, c_run = execute_runs(preps)
     return (
         load_arm(store, b_run.run_id, "baseline confirmation"),

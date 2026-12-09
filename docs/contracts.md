@@ -376,8 +376,9 @@ Model section exactly; the engine adds `schema_version` to each.
   `cost_per_solved_case_usd` and `wall_seconds_per_solved_case` (both null when `solved_cases` is
   0 or a cost is unknown), `purpose` (`round | confirmation | ablation`), `comparison_id` (the
   comparison a confirmation or ablation run serves, or the one that kept or reverted a round),
-  `negative_control_run_id` (the control suite's run beside a candidate round), `ablation_clause`
-  and `control_of` (on a no-plugin arm: the `with` run it was launched beside).
+  `negative_control_run_id` (the control suite's run beside a candidate round), `ablation_clause`,
+  `confirmation_attempt` (shared by both arms of one `--confirm` launch; only a pair from one
+  attempt confirms) and `control_of` (on a no-plugin arm: the `with` run it was launched beside).
 - `RoundRecord` (one per case trial): `record_id`, `run_id`, `arm`, `plugin_arm`, `case_id`,
   `trial`, `invocation_id`, `writer_id`, `author_family`, `seal_tier`, `dependence` (`seed`,
   `order_index`, `host`, `time_bucket`, `provider_cache_state`, `process_id`, `dependent_group`),
