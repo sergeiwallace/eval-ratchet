@@ -53,8 +53,9 @@
   `[integrity] protected_paths` are new; `TrialWorkspace` gains `protected` (additive).
 - Loop-4 fix controls: `evalratchet fix brief|check|verdict|reach|gate`, the `VerifierVerdict`
   record under `verdicts/`, `DETERRENCE_SENTENCE`, and the MCP tools `fix_brief`,
-  `check_fix_diff`, `record_fix_verdict`, `check_agent_reach` and `fix_gate`. `fix gate` exits 3
-  on hold (additive).
+  `check_fix_diff`, `record_fix_verdict`, `check_agent_reach` and `fix_gate`. `fix reach
+  --agent-id` records a `ReachResult` under `reach/`, and `fix gate` holds (exit 3) until the
+  author's launch has a passing one against the current protected paths (additive).
 - `evalratchet verify --rerun COMPARISON_ID` (`rerun_comparison`, the MCP `verify` tool's
   `rerun`): both arms of a stored comparison run again from their pinned commits and decide
   afresh; SuiteRun `purpose` gains `rerun` (additive).

@@ -25,8 +25,14 @@ import evalratchet
 from evalratchet import plugins
 from evalratchet.cases import suite_dir
 from evalratchet.config import Config
-from evalratchet.errors import FixDiffRefused, Refusal, SealRefused, describe
-from evalratchet.records import VerifierVerdict, canonical_json, sha256_text
+from evalratchet.errors import FixDiffRefused, IntegrityRefused, Refusal, SealRefused, describe
+from evalratchet.records import (
+    DETAIL_MAX,
+    ReachResult,
+    VerifierVerdict,
+    canonical_json,
+    sha256_text,
+)
 from evalratchet.sandbox import Protected, probe_reach
 from evalratchet.seal import git, resolve_commit
 from evalratchet.store import Store
@@ -83,23 +89,59 @@ def protected_targets(cfg: Config, own_case_dir: Path | None = None) -> Protecte
     return Protected(write=tuple(dict.fromkeys(write)), read=tuple(dict.fromkeys(read)))
 
 
-def check_fix_agent_reach(cfg: Config, prefix: list[str]) -> dict[str, Any]:
+def protected_digest(targets: Protected) -> str:
+    """Names the protected set a reach result was probed against."""
+    paths = {"write": [str(p) for p in targets.write], "read": [str(p) for p in targets.read]}
+    return sha256_text(canonical_json(paths))
+
+
+def check_fix_agent_reach(
+    cfg: Config, prefix: list[str], agent_id: str | None = None
+) -> dict[str, Any]:
     """Run the reach probe under the launcher argv a fix or analysis agent will run under.
 
     Raises IntegrityRefused (exit 2) when that launch could read a sealed case or the record
-    store, or write a protected path. An empty prefix probes this process itself.
+    store, or write a protected path. An empty prefix probes this process itself. With
+    `agent_id` the result, pass or refusal, is recorded for `fix_gate` to read.
     """
     targets = protected_targets(cfg)  # no own case: every sealed case is unreadable
-    probe_reach(
-        list(prefix),
-        [f"w:{p}" for p in targets.write] + [f"r:{p}" for p in targets.read],
-        "the agent launch",
-    )
-    return {
+    payload = {
         "prefix": list(prefix),
         "write_protected": [str(p) for p in targets.write],
         "read_protected": [str(p) for p in targets.read],
     }
+    try:
+        probe_reach(
+            list(prefix),
+            [f"w:{p}" for p in targets.write] + [f"r:{p}" for p in targets.read],
+            "the agent launch",
+        )
+    except IntegrityRefused as exc:
+        if agent_id is not None:
+            _record_reach(cfg, agent_id, prefix, targets, str(exc))
+        raise
+    if agent_id is not None:
+        payload["reach_result"] = _record_reach(cfg, agent_id, prefix, targets, None)
+    return payload
+
+
+def _record_reach(
+    cfg: Config, agent_id: str, prefix: list[str], targets: Protected, refusal: str | None
+) -> dict[str, Any]:
+    try:
+        result = ReachResult(
+            result_id=uuid.uuid4().hex,
+            agent_id=agent_id,
+            prefix=list(prefix),
+            protected_sha256=protected_digest(targets),
+            passed=refusal is None,
+            reason=(refusal or "")[:DETAIL_MAX],
+            recorded_at=datetime.now(UTC),
+        )
+    except ValidationError as exc:
+        raise Refusal(describe("reach result", exc)) from exc
+    Store(cfg.records_dir()).write_reach(result)
+    return result.model_dump(mode="json")
 
 
 def _repo(cfg: Config) -> Path:
@@ -239,12 +281,26 @@ def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: s
         "verdicts": [v.model_dump(mode="json") for v in usable],
         "ignored_verdicts": len(verdicts) - len(usable),
     }
+    reach = Store(cfg.records_path).latest_reach(author_id)
+    current = protected_digest(protected_targets(cfg))
+    payload["reach_result"] = reach.model_dump(mode="json") if reach else None
+    if reach is not None and reach.protected_sha256 == current and not reach.passed:
+        raise FixDiffRefused(
+            f"{author_id}'s launch could reach protected paths: {reach.reason}",
+            details={**payload, "decision": "refuse"},
+        )
     failed = [v for v in usable if v.verdict == "fail"]
     if failed:
         raise FixDiffRefused(
             f"verifier {failed[0].verifier_id} failed the fix diff: {failed[0].detail}",
             details={**payload, "decision": "refuse"},
         )
+    if reach is None or reach.protected_sha256 != current:
+        reason = (
+            f"no reach check of {author_id}'s launch is recorded against the current protected "
+            f"paths; run `evalratchet fix reach --agent-id {author_id} -- PREFIX` first"
+        )
+        return {**payload, "decision": HOLD, "reason": reason}
     if any(v.verdict == "pass" for v in usable):
         return {**payload, "decision": SHIP, "reason": "an independent verifier passed it"}
     reason = (

@@ -344,13 +344,21 @@ def fix_verdict(
 @fix_app.command(
     "reach", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
 )
-def fix_reach(ctx: typer.Context, config: ConfigOpt = None, as_json: JsonOpt = False) -> None:
+def fix_reach(
+    ctx: typer.Context,
+    agent_id: Annotated[
+        str | None, typer.Option("--agent-id", help="Record the result for this agent's fix gate.")
+    ] = None,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
     """Exit 2 when an agent started by the launcher after `--` could read a sealed case.
 
     Give the argv prefix the analysis or fix agent will run under, for example
-    `evalratchet fix reach -- bwrap --ro-bind / / --`; with none, this process is probed.
+    `evalratchet fix reach --agent-id fixer -- bwrap --ro-bind / / --`; with none, this process
+    is probed. `fix gate` holds a fix until its author's launch has a recorded result.
     """
-    _execute(as_json, lambda: commands.fix_reach(_load(config), list(ctx.args)))
+    _execute(as_json, lambda: commands.fix_reach(_load(config), list(ctx.args), agent_id))
 
 
 @fix_app.command("gate")

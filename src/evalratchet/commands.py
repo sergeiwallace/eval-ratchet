@@ -283,9 +283,9 @@ def trace(
     return payload, text, EXIT_OK
 
 
-def fix_reach(cfg: Config, prefix: list[str]) -> Outcome:
+def fix_reach(cfg: Config, prefix: list[str], agent_id: str | None = None) -> Outcome:
     """Exit 0 when an agent launched under prefix reaches no sealed case or protected path."""
     from evalratchet.integrity import check_fix_agent_reach
 
-    data = check_fix_agent_reach(cfg, prefix)
+    data = check_fix_agent_reach(cfg, prefix, agent_id)
     return data, "the agent launch reaches no protected path", EXIT_OK

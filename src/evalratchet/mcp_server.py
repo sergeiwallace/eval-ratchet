@@ -183,8 +183,8 @@ def build_server(config: Path | None = None) -> MCPServer:
             "reach; an error names each sealed case or protected path it could read or write."
         )
     )
-    def check_agent_reach(prefix: list[str]) -> CallToolResult:
-        return _result(lambda: commands.fix_reach(load(), prefix))
+    def check_agent_reach(prefix: list[str], agent_id: str | None = None) -> CallToolResult:
+        return _result(lambda: commands.fix_reach(load(), prefix, agent_id))
 
     @server.tool(
         description=(

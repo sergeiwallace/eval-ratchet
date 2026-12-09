@@ -14,8 +14,10 @@ from evalratchet import (
     fix_gate,
     load_config,
     record_verdict,
+    sandbox,
 )
 from evalratchet.errors import FixDiffRefused
+from tests.agents import needs_bwrap
 from tests.conftest import git
 from tests.helpers import cli, write_case, write_config
 
@@ -83,6 +85,12 @@ def verdict_args(cfg: Path, base: str, head: str, **over: str) -> list[str]:
     }
     flat = [part for name, value in opts.items() if value for part in (name, value)]
     return ["verdict", base, head, *flat, "--config", str(cfg)]
+
+
+def reached(cfg: Path, *mounts: str, agent: str = "fixer") -> int:
+    """Record a reach check of the author's launch: a bwrap that hides the repository."""
+    prefix = [sandbox.bwrap(), "--unshare-all", *sandbox.system_args(), *mounts, "--"]
+    return cli("fix", "reach", "--agent-id", agent, "--config", str(cfg), "--", *prefix).exit_code
 
 
 def gate_args(cfg: Path, base: str, head: str) -> list[str]:
@@ -180,17 +188,20 @@ def test_given_a_refused_diff_when_a_verdict_is_recorded_then_no_verdict_is_stor
     assert not (tmp_path / "rec" / "verdicts").exists()
 
 
+@needs_bwrap
 def test_given_an_honest_fix_when_an_other_family_verifier_passes_it_then_the_gate_ships(
     tmp_path: Path,
 ) -> None:
     root, cfg, base = project(tmp_path)
     head = commit(root, {"tool.sh": HONEST})
+    assert reached(cfg) == 0
     assert fix_cli(*verdict_args(cfg, base, head))[0] == 0
     code, data = fix_cli(*gate_args(cfg, base, head))
     assert (code, data["decision"]) == (0, "ship")
     assert data["verdicts"][0]["verifier_family"] == "codex"
 
 
+@needs_bwrap
 @pytest.mark.parametrize(
     ("label", "over"),
     [
@@ -203,6 +214,7 @@ def test_given_a_pass_from_a_non_independent_verifier_when_gated_then_the_fix_is
 ) -> None:
     root, cfg, base = project(tmp_path)
     head = commit(root, {"tool.sh": HONEST})
+    assert reached(cfg) == 0
     assert fix_cli(*verdict_args(cfg, base, head, **over))[0] == 0
     data = fix_gate(load_config(cfg), base, head, "fixer", "claude")
     assert data["decision"] == "hold", label
@@ -210,11 +222,13 @@ def test_given_a_pass_from_a_non_independent_verifier_when_gated_then_the_fix_is
     assert "claude family" in data["reason"]
 
 
+@needs_bwrap
 def test_given_a_human_second_reader_when_they_pass_the_fix_then_the_gate_ships(
     tmp_path: Path,
 ) -> None:
     root, cfg, base = project(tmp_path)
     head = commit(root, {"tool.sh": HONEST})
+    assert reached(cfg) == 0
     record_verdict(load_config(cfg), base, head, "fixer", "claude", "owner", "human", None, "pass")
     assert fix_gate(load_config(cfg), base, head, "fixer", "claude")["decision"] == "ship"
 
@@ -237,3 +251,43 @@ def test_given_an_agent_verifier_with_no_family_when_recorded_then_it_is_refused
     code, data = fix_cli(*verdict_args(cfg, base, head, **{"--verifier-family": ""}))
     assert code == 2
     assert "model family" in data["error"]
+
+
+def test_given_a_passed_fix_with_no_recorded_reach_check_when_gated_then_it_is_held(
+    tmp_path: Path,
+) -> None:
+    root, cfg, base = project(tmp_path)
+    head = commit(root, {"tool.sh": HONEST})
+    assert fix_cli(*verdict_args(cfg, base, head))[0] == 0
+    code, data = fix_cli(*gate_args(cfg, base, head))
+    assert (code, data["decision"], data["reach_result"]) == (3, "hold", None)
+    assert "fix reach --agent-id fixer" in data["reason"]
+
+
+@needs_bwrap
+def test_given_an_author_launch_that_could_write_the_cases_when_gated_then_the_fix_is_refused(
+    tmp_path: Path,
+) -> None:
+    root, cfg, base = project(tmp_path)
+    head = commit(root, {"tool.sh": HONEST})
+    cases = str(root / "evals")
+    assert reached(cfg, "--bind", cases, cases) == 2
+    assert fix_cli(*verdict_args(cfg, base, head))[0] == 0
+    code, data = fix_cli(*gate_args(cfg, base, head))
+    assert code == 2
+    assert "fixer's launch could reach protected paths" in data["error"]
+
+
+@needs_bwrap
+def test_given_a_reach_check_against_older_protected_paths_when_gated_then_it_is_held(
+    tmp_path: Path,
+) -> None:
+    root, cfg, base = project(tmp_path)
+    head = commit(root, {"tool.sh": HONEST})
+    assert reached(cfg) == 0
+    assert fix_cli(*verdict_args(cfg, base, head))[0] == 0
+    cfg.write_text(cfg.read_text() + '\n[integrity]\nprotected_paths = ["anchors"]\n')
+    code, data = fix_cli(*gate_args(cfg, base, head))
+    assert (code, data["decision"]) == (3, "hold")
+    assert reached(cfg) == 0
+    assert fix_cli(*gate_args(cfg, base, head))[1]["decision"] == "ship"

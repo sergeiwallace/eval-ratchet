@@ -417,7 +417,7 @@ Model section exactly; the engine adds `schema_version` to each.
 - `ComparisonRefusal`: `comparison_id`, `baseline_run_id`, `candidate_run_id`, `error`,
   `exit_code`, `differences[]`, `refused_at`. While it stands the pair has no verdict.
 - `WaiverRecord`, `BudgetLedger`, `JudgeCalibration`: as in the design's Data Model.
-- `VerifierVerdict`: section 11.4.
+- `VerifierVerdict`, `ReachResult`: section 11.4.
 
 ### Store layout
 
@@ -436,6 +436,7 @@ Model section exactly; the engine adds `schema_version` to each.
   keys/runner.key                    the runner's Ed25519 signing key (mode 0600)
   keys/writers/<writer_id>.pub       every public key this store has signed with
   verdicts/<diff_sha256>/<id>.json   second-verifier verdicts on fix diffs
+  reach/<agent_id>/<id>.json         recorded `fix reach` results
 ```
 
 `record_sha256` is the SHA-256 of the record's canonical JSON (sorted keys, no whitespace,
@@ -556,7 +557,8 @@ evalratchet fix brief                       the loop-4 fix brief header (section
 evalratchet fix check BASE HEAD             refuse a fix diff touching a protected path
 evalratchet fix verdict BASE HEAD --author-id ID --author-family F --verifier-id ID
                 --verifier-kind human|agent [--verifier-family F] --verdict pass|fail
-evalratchet fix reach [-- PREFIX...]        refuse an agent launch that can read a sealed case
+evalratchet fix reach [--agent-id ID] [-- PREFIX...]
+                                            refuse an agent launch that can read a sealed case
 evalratchet fix gate BASE HEAD --author-id ID --author-family F
 evalratchet mcp                             serve the MCP tools over stdio (extra mcp)
 ```
@@ -615,7 +617,7 @@ Exit codes, fixed:
 | `fix_brief` | none | `fix brief --json`: `{header, sentence}` |
 | `check_fix_diff` | `base`, `head` | `fix check --json` |
 | `record_fix_verdict` | `base`, `head`, `author_id`, `author_family`, `verifier_id`, `verifier_kind`, `verdict`, `verifier_family?`, `detail?` | `fix verdict --json`: the VerifierVerdict |
-| `check_agent_reach` | `prefix` (the launcher argv) | `fix reach --json` |
+| `check_agent_reach` | `prefix` (the launcher argv), `agent_id?` | `fix reach --json` |
 | `fix_gate` | `base`, `head`, `author_id`, `author_family` | `fix gate --json`; a hold is not an error, its `decision` says so |
 
 The CLI and the tools call the same functions (`evalratchet.commands`). Each result carries the
@@ -740,13 +742,22 @@ agent will be launched with (a bwrap command line ending in `--`, for example) a
 path. With no prefix it probes its own process, which on a host where every session runs as one
 user reads every sealed case in the repository, so the consumer must launch these agents in a
 sandbox that hides the sealed split and pass that sandbox's prefix. The engine cannot see how the
-consumer launches them; this check is what a consumer runs before it does.
+consumer launches them, so the consumer must run this check on the launch it will use, before it
+starts the agent.
 
-`evalratchet fix gate BASE HEAD --author-id ID --author-family F` applies the cross-family rule to
-the verdicts on that exact diff. A verdict counts only when its verifier is not the author and is
-a human or names a model family other than the author's. Any counted `fail` refuses the fix
-(exit 2); otherwise a counted `pass` gives `decision = ship` (exit 0); with none the decision is
-`hold` (exit 3), whatever other verdicts say. The engine never launches the verifier.
+With `--agent-id ID` the result is recorded, a refusal included, as a `ReachResult`
+(`reach/<agent_id>/<result_id>.json`): `result_id`, `agent_id`, `prefix`, `protected_sha256` (the
+SHA-256 of the canonical JSON of the protected write and read paths probed), `passed`, `reason`
+(the refusal, at most 500 characters) and `recorded_at`.
+
+`evalratchet fix gate BASE HEAD --author-id ID --author-family F` reads the author's latest
+recorded reach result and applies the cross-family rule to the verdicts on that exact diff. A
+verdict counts only when its verifier is not the author and is a human or names a model family
+other than the author's. A failed reach result against the current protected paths, or any
+counted `fail`, refuses the fix (exit 2). With no reach result for the author, or only one
+probed against a different protected set, the decision is `hold` (exit 3) whatever the verdicts
+say. Otherwise a counted `pass` gives `decision = ship` (exit 0), and with none the decision is
+`hold`. The payload carries `reach_result`. The engine never launches the verifier.
 
 ### 11.5 Re-running the deciding comparison
 

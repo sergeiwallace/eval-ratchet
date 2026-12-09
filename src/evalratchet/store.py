@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from evalratchet import signing
 from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import (
+    ReachResult,
     RoundRecord,
     SuiteRun,
     VerifierVerdict,
@@ -89,6 +90,24 @@ class Store:
 
     def log_path(self, run_id: str) -> Path:
         return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
+
+    def reach_dir(self, agent_id: str) -> Path:
+        return self.root / "reach" / _safe(agent_id, "agent id")
+
+    def write_reach(self, result: ReachResult) -> Path:
+        return self.write_json(self.reach_dir(result.agent_id) / f"{result.result_id}.json", result)
+
+    def latest_reach(self, agent_id: str) -> ReachResult | None:
+        """The agent's most recent `fix reach` result, or None when none was recorded."""
+        folder = self.reach_dir(agent_id)
+        found = []
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                found.append(ReachResult.model_validate_json(path.read_text("utf-8")))
+            except ValidationError as exc:
+                raise ChainBroken(f"reach result {path.name} does not load: {exc}") from exc
+        found = [r for r in found if r.agent_id == agent_id]
+        return max(found, key=lambda r: (r.recorded_at, r.result_id), default=None)
 
     def verdict_dir(self, diff_sha256: str) -> Path:
         return self.root / "verdicts" / _safe(diff_sha256, "diff digest")

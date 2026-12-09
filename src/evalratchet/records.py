@@ -484,6 +484,18 @@ class VerifierVerdict(Record):
         return self
 
 
+class ReachResult(Record):
+    """One `fix reach` probe of the launch an analysis or fix agent runs under."""
+
+    result_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    agent_id: str = Field(min_length=1)
+    prefix: list[str]
+    protected_sha256: Sha256  # the protected set probed; a changed set needs a new probe
+    passed: bool
+    reason: str = Field(default="", max_length=DETAIL_MAX)
+    recorded_at: datetime
+
+
 RECORDS: dict[str, type[Record]] = {
     "eval_case": EvalCase,
     "suite_run": SuiteRun,
@@ -494,6 +506,7 @@ RECORDS: dict[str, type[Record]] = {
     "budget_ledger": BudgetLedger,
     "judge_calibration": JudgeCalibration,
     "verifier_verdict": VerifierVerdict,
+    "reach_result": ReachResult,
 }
 
 

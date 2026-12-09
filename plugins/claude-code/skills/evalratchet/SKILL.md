@@ -62,8 +62,9 @@ When you write a harness fix to pass a failing case, `fix_brief` gives the sente
 held to. Before asking for review, call `check_fix_diff` with the base and head commits: an error
 names each eval asset the diff touched, and such a diff is never shipped. Record a reviewer's
 verdict with `record_fix_verdict`; `fix_gate` says `ship` only when someone who did not write the
-diff, a human or another model family, passed it, and `hold` otherwise. Never record a verdict on
-your own diff.
+diff, a human or another model family, passed it, and `hold` otherwise. It also holds until
+`check_agent_reach`, given your `agent_id` and the launcher prefix you run under, has recorded
+that your launch cannot reach a sealed case. Never record a verdict on your own diff.
 
 `read_trace` returns a trial's transcript as allowlisted fields and hashes; spans a secret scanner
 flagged are dropped and only counted.
