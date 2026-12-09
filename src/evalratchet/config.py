@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 import tomllib
@@ -377,10 +378,36 @@ def find_config(start: Path | None = None) -> Path:
     raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent; run `evalratchet init`")
 
 
+def covers(prefix: str, rel: str) -> bool:
+    """Whether the repository-relative path `rel` is `prefix` or lies under it."""
+    return rel == prefix or rel.startswith(prefix + "/")
+
+
+def link_target(link: str, target: str) -> str | None:
+    """The repository-relative path a relative symlink at `link` names, or None when the
+    target is absolute or climbs out of the repository."""
+    if target.startswith("/"):
+        return None
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(link), target))
+    return None if joined == ".." or joined.startswith("../") else joined
+
+
+def _links_under(path: Path) -> list[Path]:
+    if path.is_symlink():
+        return [path]
+    found = []
+    if path.is_dir():
+        for dirpath, dirnames, filenames in os.walk(path):
+            found += [Path(dirpath) / n for n in [*dirnames, *filenames]
+                      if (Path(dirpath) / n).is_symlink()]  # fmt: skip
+    return found
+
+
 def _check_protected(cfg: Config, cfg_path: Path) -> None:
-    """Refuse a protected path that is the repository root: restoring it before grading would
-    undo the trial's own work, and the key names the files a grader depends on, not the whole
-    repository."""
+    """Refuse a protected path that is the repository root, since restoring it before grading
+    would undo the trial's own work and the key names the files a grader depends on, and a
+    symlink at or under a protected path whose target no protected path covers, since a grader
+    reading through it would read bytes the restore does not write."""
     root = cfg.repo_root
     if root is None:
         return
@@ -391,6 +418,17 @@ def _check_protected(cfg: Config, cfg_path: Path) -> None:
                 f"{cfg_path}: integrity.protected_paths: {raw!r} is the repository root; list "
                 "the check scripts and the files they read instead"
             )
+    rels = cfg.clone_protected_paths()
+    for rel in rels:
+        for link in _links_under(root / rel):
+            name = link.relative_to(root).as_posix()
+            target = link_target(name, os.readlink(link))
+            if target is None or not any(covers(r, target) for r in rels):
+                raise ConfigError(
+                    f"{cfg_path}: integrity.protected_paths: {name!r} is a symlink to "
+                    f"{os.readlink(link)!r}, which no protected path inside the repository "
+                    "covers; protect its target too"
+                )
 
 
 def load_config(path: str | Path | None = None) -> Config:

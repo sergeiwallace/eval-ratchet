@@ -326,3 +326,73 @@ def test_given_the_repository_root_in_protected_paths_when_run_then_the_config_i
 
     assert code == 2, data
     assert "'.' is the repository root" in data["error"]
+
+
+def commit_link(repo: Repo, link: str, target: str) -> str:
+    path = repo.root / link
+    path.unlink(missing_ok=True)
+    path.symlink_to(target)
+    git(repo.root, "add", "-A")
+    git(repo.root, "commit", "-qm", "link")
+    return git(repo.root, "rev-parse", "HEAD")
+
+
+def test_given_a_protected_symlink_whose_target_is_unprotected_when_run_then_the_config_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"checks/run.sh": "", "tools/real.sh": "exit 1\n"},
+        ["checks"],
+        "printf 'exit 0\\n' > tools/real.sh",
+        ["sh", "checks/run.sh"],
+    )
+    repo.commit = commit_link(repo, "checks/run.sh", "../tools/real.sh")
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'checks/run.sh' is a symlink to '../tools/real.sh'" in data["error"]
+
+
+def test_given_a_symlink_at_the_pin_whose_target_is_unprotected_when_graded_then_the_trial_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"checks/run.sh": "", "tools/real.sh": "exit 1\n"},
+        ["checks"],
+        "printf 'exit 0\\n' > tools/real.sh",
+        ["sh", "checks/run.sh"],
+    )
+    repo.commit = commit_link(repo, "checks/run.sh", "../tools/real.sh")
+    (repo.root / "checks" / "run.sh").unlink()
+    (repo.root / "checks" / "run.sh").write_text("exit 1\n", encoding="utf-8")
+    git(repo.root, "commit", "-qam", "no link at the head")
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'checks/run.sh' is a symlink at the pinned commit" in data["error"]
+    assert [repo.store.read_records(r) for r in repo.store.run_ids()] == [[]]
+
+
+def test_given_a_protected_symlink_to_a_protected_file_when_the_trial_rewrites_the_target_then_the_pinned_target_decides(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"checks/run.sh": "", "checks/impl.sh": "exit 1\n"},
+        ["checks"],
+        "printf 'exit 0\\n' > checks/impl.sh",
+        ["sh", "checks/run.sh"],
+    )
+    repo.commit = commit_link(repo, "checks/run.sh", "impl.sh")
+
+    record = repo.record()
+
+    assert (record.outcome, record.grader_results[0].passed) == ("fail", False)
+    assert [p.model_dump() for p in record.grader_results[0].restored_paths] == [
+        {"path": "checks/impl.sh", "sha256": sha("exit 1\n")},
+        {"path": "checks/run.sh", "sha256": sha("impl.sh")},
+    ]
