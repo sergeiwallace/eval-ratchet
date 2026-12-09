@@ -96,6 +96,7 @@ class Budget(Section):
 class Compare(Section):
     confirm_trials: int = Field(default=10, ge=1)
     confidence: float = Field(default=0.95, gt=0, lt=1)
+    max_confirmation_attempts: int = Field(default=1, ge=1)
 
 
 class Clause(Section):

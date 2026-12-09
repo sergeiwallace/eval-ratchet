@@ -10,10 +10,17 @@ not it is refused.
 A case that passed every baseline trial and not every candidate trial is a suspected regression,
 and the reverse a suspected improvement. A case whose pass count moved otherwise is changed, not
 decisive, and stays out of the verdict. A suspected regression returns hold-for-confirmation
-until a fresh run of both arms at `compare.confirm_trials` (launched by `compare --confirm`, the
-arms alternating trial by trial) confirms or clears it: confirmed when the candidate's one-sided
-Clopper-Pearson lower bound on failure rate exceeds the baseline's upper bound, an improvement
-symmetrically. A confirmed regression returns revert.
+until fresh runs of both arms settle it. The first comparison that finds a suspected case fixes
+its confirmation plan: the cases, the trials per arm, the maximum number of `compare --confirm`
+attempts and the bound confidence that keeps the false-confirmation rate per case within
+`1 - confidence` over every allowed attempt. A case is confirmed when any counted attempt's
+candidate one-sided Clopper-Pearson lower bound on failure rate exceeds the baseline's upper
+bound (an improvement symmetrically), and cleared only when every allowed attempt has completed
+without confirming it. An attempt past the cap is refused. A confirmed regression returns revert.
+
+After a keep, a leave-one-out ablation names dead clauses; a keep with a dead clause is
+`keep-provisional`, never promotable, until the candidate without them (`[ablation] reduced`)
+keeps against the same baseline and its negative control.
 """
 
 from __future__ import annotations
@@ -30,13 +37,12 @@ from evalratchet import anchors, waivers
 from evalratchet.bounds import failure_rate_lower_bound, failure_rate_upper_bound
 from evalratchet.config import Config
 from evalratchet.engine import (
-    control_run_id,
     execute_runs,
     key_differences,
     normalized_key,
     prepare_run,
 )
-from evalratchet.errors import EvalratchetError, KeyMismatch, Refusal
+from evalratchet.errors import ConfirmationCapReached, EvalratchetError, KeyMismatch, Refusal
 from evalratchet.records import (
     NON_PROMOTABLE_VERDICTS,
     AblationEntry,
@@ -44,6 +50,7 @@ from evalratchet.records import (
     CaseCounts,
     Comparison,
     ComparisonRefusal,
+    ConfirmationPlan,
     NegativeControl,
     RoundRecord,
     SuiteRun,
@@ -315,35 +322,58 @@ def improvement_confirmed(
     )
 
 
-def apply_confirmation(
-    lists: dict[str, list[CaseCounts]], base: Arm, cand: Arm, confidence: float
-) -> None:
-    """Confirm or clear each suspected case from the fresh run of both arms.
+@dataclass(frozen=True)
+class Attempt:
+    """One `compare --confirm` launch; `pair` is its (baseline, candidate) arms once both
+    completed over every planned case, else None."""
 
-    A case the confirmation run does not confirm moves to changed, not decisive, with its
-    confirmation counts attached, so it never reaches the verdict.
+    attempt_id: str
+    pair: tuple[Arm, Arm] | None
+
+
+def apply_confirmation(
+    lists: dict[str, list[CaseCounts]], attempts: list[Attempt], plan: ConfirmationPlan
+) -> None:
+    """Confirm or clear each suspected case from the counted attempts.
+
+    A case is confirmed when any completed attempt confirms it at the plan's bound confidence,
+    with that attempt's counts. It is cleared, moving to changed, not decisive, only when every
+    attempt the plan allows has completed without confirming it; until then it stays suspected
+    with the latest attempt's counts.
     """
+    pairs = [a.pair for a in attempts if a.pair is not None]
+    every_attempt = len(pairs) == plan.max_attempts
     rules = {"regressions": regression_confirmed, "improvements": improvement_confirmed}
     for name, rule in rules.items():
         kept: list[CaseCounts] = []
         for entry in lists[name]:
             c = entry.case_id
-            conf = ArmCounts(
-                baseline_passes=base.passes(c),
-                baseline_trials=base.trials(c),
-                candidate_passes=cand.passes(c),
-                candidate_trials=cand.trials(c),
-            )
-            confirmed = rule(
-                conf.baseline_trials - conf.baseline_passes,
-                conf.baseline_trials,
-                conf.candidate_trials - conf.candidate_passes,
-                conf.candidate_trials,
-                confidence,
-            )
-            status = "confirmed" if confirmed else "not-confirmed"
-            moved = entry.model_copy(update={"status": status, "confirmation": conf})
-            (kept if confirmed else lists["changed_not_decisive"]).append(moved)
+            seen: list[tuple[bool, ArmCounts]] = []
+            for b, k in pairs if c in plan.case_ids else []:
+                conf = ArmCounts(
+                    baseline_passes=b.passes(c),
+                    baseline_trials=b.trials(c),
+                    candidate_passes=k.passes(c),
+                    candidate_trials=k.trials(c),
+                )
+                hit = rule(
+                    conf.baseline_trials - conf.baseline_passes,
+                    conf.baseline_trials,
+                    conf.candidate_trials - conf.candidate_passes,
+                    conf.candidate_trials,
+                    plan.bound_confidence,
+                )
+                seen.append((hit, conf))
+            confirming = next((conf for hit, conf in seen if hit), None)
+            if confirming is not None:
+                confirmed = {"status": "confirmed", "confirmation": confirming}
+                kept.append(entry.model_copy(update=confirmed))
+            elif every_attempt and seen:
+                cleared = {"status": "not-confirmed", "confirmation": seen[-1][1]}
+                lists["changed_not_decisive"].append(entry.model_copy(update=cleared))
+            else:
+                last = seen[-1][1] if seen else None
+                kept.append(entry.model_copy(update={"confirmation": last}))
         lists[name] = kept
     lists["changed_not_decisive"].sort(key=lambda e: e.case_id)
 
@@ -397,40 +427,62 @@ def decide(
     return "revert", False, None
 
 
-def _latest_attempt(runs: list[SuiteRun]) -> tuple[SuiteRun, SuiteRun] | None:
-    """The newest `--confirm` attempt whose baseline and candidate arms both completed."""
-    attempts: dict[str, dict[str, SuiteRun]] = defaultdict(dict)
-    for r in runs:
-        if r.confirmation_attempt and r.state == "complete":
-            attempts[r.confirmation_attempt][r.arm] = r
-    pairs = [(a["baseline"], a["candidate"]) for a in attempts.values() if len(a) == 2]
-    return max(pairs, key=lambda p: max(_recency(p[0]), _recency(p[1]))) if pairs else None
+def plan_confirmation(cfg: Config, cases: list[str]) -> ConfirmationPlan:
+    """The preregistered confirmation for a comparison's suspected cases, from the config now.
 
-
-def existing_confirmation(
-    store: Store, cid: str, base: Arm, cand: Arm, cases: list[str]
-) -> tuple[Arm, Arm] | None:
-    """The latest complete confirmation pair launched for this comparison, checked; both arms
-    must come from one `--confirm` attempt.
-
-    Each arm must reproduce its original's key for every case it ran, and the pair must cover
-    every suspected case; otherwise there is no confirmation yet.
+    Bonferroni over the two one-sided bounds of each of the `m` allowed attempts: each bound at
+    `1 - (1 - confidence) / (2m)`, so a case with no real change is confirmed in any attempt with
+    probability at most `1 - confidence`.
     """
-    runs = [r for r in stored_runs(store) if r.purpose == "confirmation" and r.comparison_id == cid]
-    mains = [r for r in runs if r.control_of is None]
+    m = cfg.compare.max_confirmation_attempts
+    confidence = cfg.compare.confidence
+    return ConfirmationPlan(
+        case_ids=sorted(cases),
+        trials_per_arm=cfg.compare.confirm_trials,
+        max_attempts=m,
+        confidence=confidence,
+        bound_confidence=1 - (1 - confidence) / (2 * m),
+        planned_at=datetime.now(UTC),
+    )
+
+
+def stored_plan(store: Store, cid: str) -> ConfirmationPlan | None:
+    """The plan the comparison already recorded, from its standing or its withdrawn verdict."""
+    path = store.comparison_path(cid)
+    for found in (path, path.with_name(f"{cid}.superseded.json")):
+        if not found.is_file():
+            continue
+        try:
+            old = Comparison.model_validate_json(found.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if old.confirmation_plan is not None:
+            return old.confirmation_plan
+    return None
+
+
+def _attempt_pair(
+    store: Store, runs: list[SuiteRun], base: Arm, cand: Arm, cases: list[str]
+) -> tuple[Arm, Arm] | None:
+    """The attempt's two completed arms, checked to reproduce their originals' keys; None until
+    both completed over every planned case."""
+    done = [r for r in runs if r.state == "complete"]
+    found: tuple[SuiteRun, SuiteRun] | None = None
     if plugin_delta(base, cand):
-        siblings = {r.control_of: r for r in runs if r.control_of and r.state == "complete"}
-        paired = [m for m in mains if m.state == "complete" and m.run_id in siblings]
-        c_run = max(paired, key=_recency) if paired else None
-        b_run = siblings[c_run.run_id] if c_run else None
+        siblings = {r.control_of: r for r in done if r.control_of}
+        found = next(
+            ((siblings[m.run_id], m) for m in done if not m.control_of and m.run_id in siblings),
+            None,
+        )
     else:
-        found = _latest_attempt(mains)
-        b_run, c_run = found if found else (None, None)
-    if b_run is None or c_run is None:
+        arms = {r.arm: r for r in done if r.control_of is None}
+        if len(arms) == 2:
+            found = (arms["baseline"], arms["candidate"])
+    if found is None:
         return None
     pair = (
-        load_arm(store, b_run.run_id, "baseline confirmation"),
-        load_arm(store, c_run.run_id, "candidate confirmation"),
+        load_arm(store, found[0].run_id, "baseline confirmation"),
+        load_arm(store, found[1].run_id, "candidate confirmation"),
     )
     for conf, original in zip(pair, (base, cand), strict=True):
         if not set(cases) <= set(conf.keys):
@@ -446,16 +498,33 @@ def existing_confirmation(
     return pair
 
 
+def confirmation_attempts(
+    store: Store, cid: str, base: Arm, cand: Arm, plan: ConfirmationPlan
+) -> list[Attempt]:
+    """Every `--confirm` attempt launched for this comparison, in launch order, up to the plan's
+    cap. An attempt counts once launched, whether or not it completed; one past the cap (which
+    `compare` never launches) is ignored."""
+    groups: dict[str, list[SuiteRun]] = defaultdict(list)
+    for r in stored_runs(store):
+        if r.purpose == "confirmation" and r.comparison_id == cid:
+            groups[r.confirmation_attempt or r.control_of or r.run_id].append(r)
+    order = sorted(groups, key=lambda a: (min(r.started_at for r in groups[a]), a))
+    return [
+        Attempt(a, _attempt_pair(store, groups[a], base, cand, plan.case_ids))
+        for a in order[: plan.max_attempts]
+    ]
+
+
 def launch_confirmation(
-    cfg: Config, cid: str, base: Arm, cand: Arm, cases: list[str]
-) -> tuple[Arm, Arm]:
-    """Run both arms afresh over the suspected cases, alternately, at `compare.confirm_trials`.
+    cfg: Config, cid: str, base: Arm, cand: Arm, plan: ConfirmationPlan
+) -> None:
+    """Run both arms afresh over the plan's cases, alternately, at the plan's trials per arm.
 
     Each arm is rebuilt from its recorded commit and artifact digest; a case whose key the
     current config would not reproduce refuses the launch before any trial starts. A plugin
     delta's two arms come from one launch per trial, so one run confirms both.
     """
-    store = Store(cfg.records_path)
+    cases = plan.case_ids
     attempt = f"{cid}-{secrets.token_hex(4)}"
     if plugin_delta(base, cand):
         first = cand.keys[cases[0]]
@@ -464,7 +533,7 @@ def launch_confirmation(
             cand.run.suite,
             cand.run.arm,
             cand.run.candidate_dimension,
-            cfg.compare.confirm_trials,
+            plan.trials_per_arm,
             cases,
             first["artifact_digest"],
             first["harness_commit"],
@@ -474,11 +543,8 @@ def launch_confirmation(
             expect_keys={c: cand.keys[c] for c in cases},
         )
         prep.run = prep.run.model_copy(update={"confirmation_attempt": attempt})
-        (with_run,) = execute_runs([prep])
-        return (
-            load_arm(store, control_run_id(with_run.run_id), "without confirmation"),
-            load_arm(store, with_run.run_id, "with confirmation"),
-        )
+        execute_runs([prep])
+        return
     preps = []
     for arm, name, dimension in (
         (base, "baseline", None),
@@ -491,7 +557,7 @@ def launch_confirmation(
                 arm.run.suite,
                 name,
                 dimension,
-                cfg.compare.confirm_trials,
+                plan.trials_per_arm,
                 cases,
                 first["artifact_digest"],
                 first["harness_commit"],
@@ -503,11 +569,7 @@ def launch_confirmation(
         )
     for prep in preps:
         prep.run = prep.run.model_copy(update={"confirmation_attempt": attempt})
-    b_run, c_run = execute_runs(preps)
-    return (
-        load_arm(store, b_run.run_id, "baseline confirmation"),
-        load_arm(store, c_run.run_id, "candidate confirmation"),
-    )
+    execute_runs(preps)
 
 
 def _carry_review(store: Store, cid: str) -> dict[str, Any]:
@@ -592,10 +654,11 @@ def compare_runs(
 ) -> Comparison:
     """Compare a candidate run with its baseline and write the Comparison.
 
-    `baseline_run_id` may be `latest`. `confirm` launches what the verdict needs: the fresh
-    confirmation run of both arms for a suspected case and, after a keep, the leave-one-out
-    ablation of the configured clauses. A refusal writes a ComparisonRefusal for the pair and
-    leaves no verdict for it.
+    `baseline_run_id` may be `latest`. `confirm` launches what the verdict needs: the next
+    attempt of the comparison's confirmation plan for a suspected case and, after a keep, the
+    leave-one-out ablation of the configured clauses. A refusal writes a ComparisonRefusal for
+    the pair and leaves no verdict for it; an attempt past the plan's cap is refused without
+    writing anything.
     """
     store = Store(cfg.records_path)
     chosen = baseline_run_id
@@ -605,15 +668,27 @@ def compare_runs(
         chosen = base.run.run_id
         require_comparable(base, cand)
         control = None if plugin_delta(base, cand) else negative_control(cfg, store, cand, confirm)
-        cmp, pending = _assess(cfg, store, base, cand, None, control)
+        cmp, pending = _assess(cfg, store, base, cand, control)
+    except ConfirmationCapReached:
+        raise
     except EvalratchetError as exc:
         record_refusal(store, chosen, candidate_run_id, exc)
         raise
-    _write_verdict(store, cmp, cand.run)
     if confirm and pending:
         cid = cmp.comparison_id or ""
+        plan = cmp.confirmation_plan
+        assert plan is not None
+        if len(cmp.confirmation_attempts) >= plan.max_attempts:
+            raise ConfirmationCapReached(
+                f"{cid}: the confirmation plan allows {plan.max_attempts} attempt(s) "
+                "(compare.max_confirmation_attempts when the comparison first held) and "
+                f"{len(cmp.confirmation_attempts)} were launched; case(s) {', '.join(pending)} "
+                f"stay unsettled and the verdict stays {cmp.verdict}",
+                details={"comparison_id": cid, "verdict": cmp.verdict},
+            )
+        _write_verdict(store, cmp, cand.run)
         try:
-            launched = launch_confirmation(cfg, cid, base, cand, pending)
+            launch_confirmation(cfg, cid, base, cand, plan)
         except EvalratchetError as exc:
             held = cmp.model_copy(update={"refusals": [*cmp.refusals, f"confirmation run: {exc}"]})
             store.write_json(store.comparison_path(cid), held)
@@ -623,11 +698,11 @@ def compare_runs(
                 details={"comparison_id": cid, "verdict": cmp.verdict},
             ) from exc
         try:
-            cmp, _ = _assess(cfg, store, base, cand, launched, control)
+            cmp, _ = _assess(cfg, store, base, cand, control)
         except EvalratchetError as exc:
             record_refusal(store, chosen, candidate_run_id, exc)
             raise
-        _write_verdict(store, cmp, cand.run)
+    _write_verdict(store, cmp, cand.run)
     ablated = ablation(cfg, store, cmp, cand, confirm)
     if ablated != cmp:
         store.write_json(store.comparison_path(cmp.comparison_id or ""), ablated)
@@ -639,22 +714,24 @@ def _assess(
     store: Store,
     base: Arm,
     cand: Arm,
-    launched: tuple[Arm, Arm] | None,
     control: Comparison | None,
 ) -> tuple[Comparison, list[str]]:
-    """Build the comparison from the two runs, any confirmation of them and the negative
-    control's comparison. Returns it with the cases still awaiting a confirmation run."""
+    """Build the comparison from the two runs, the attempts of its confirmation plan and the
+    negative control's comparison. Returns it with the cases still awaiting confirmation."""
     key_diff = require_comparable(base, cand)
     cid = comparison_id(base.run.run_id, cand.run.run_id)
     lists = classify(base, cand)
     pending = suspected(lists)
-    confirmation = launched
-    if confirmation is None and pending:
-        confirmation = existing_confirmation(store, cid, base, cand, pending)
+    plan = None
+    attempts: list[Attempt] = []
     deterministic: set[str] = set()
-    if confirmation is not None and pending:
-        apply_confirmation(lists, *confirmation, cfg.compare.confidence)
-        deterministic = deterministic_failures(confirmation[1])
+    if pending:
+        plan = stored_plan(store, cid) or plan_confirmation(cfg, pending)
+        attempts = confirmation_attempts(store, cid, base, cand, plan)
+        apply_confirmation(lists, attempts, plan)
+        for a in attempts:
+            if a.pair is not None:
+                deterministic |= deterministic_failures(a.pair[1])
     waived = waivers.check(cfg, store, cid, base.run.run_id, cand.run.run_id)
     verdict, promotable, waiver_ref = decide(lists, cand.run.split, waived, deterministic)
     control_entry = None
@@ -687,7 +764,11 @@ def _assess(
         promotable=promotable,
         waiver_ref=waiver_ref,
         waiver_problems=list(waived.problems),
-        confirmation_run_ids=[a.run.run_id for a in confirmation] if confirmation else [],
+        confirmation_run_ids=[
+            arm.run.run_id for a in attempts if a.pair is not None for arm in a.pair
+        ],
+        confirmation_plan=plan,
+        confirmation_attempts=[a.attempt_id for a in attempts],
         negative_control=control_entry,
         compared_at=datetime.now(UTC),
         useful=useful,
@@ -730,6 +811,9 @@ def negative_control(cfg: Config, store: Store, cand: Arm, confirm: bool) -> Com
         )
     try:
         return compare_runs(cfg, LATEST, control_id, confirm=confirm)
+    except ConfirmationCapReached as exc:
+        message = f"negative control {control_run.suite!r}: {exc}"
+        raise ConfirmationCapReached(message, details=exc.details) from exc
     except EvalratchetError as exc:
         raise Refusal(f"negative control {control_run.suite!r}: {exc}") from exc
 

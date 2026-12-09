@@ -66,3 +66,8 @@ class EnvironmentRefused(Refusal):
 class KeyMismatch(Refusal):
     """Runs that differ outside their declared candidate dimension, or whose membership is
     missing or duplicated: `compare` refuses and names each difference."""
+
+
+class ConfirmationCapReached(Refusal):
+    """`compare --confirm` asked for an attempt past the comparison's preregistered cap; nothing
+    is launched or written."""

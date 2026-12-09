@@ -144,6 +144,57 @@
       "title": "CaseCounts",
       "type": "object"
     },
+    "ConfirmationPlan": {
+      "additionalProperties": false,
+      "description": "Fixed when a comparison first finds a suspected case; a later config change leaves it.\n\nEach attempt runs `trials_per_arm` trials of both arms over `case_ids` and compares one-sided\nClopper-Pearson bounds at `bound_confidence`, which is `1 - (1 - confidence) / (2 *\nmax_attempts)`: the two bounds of every allowed attempt share the error budget, so a case with\nno real change is confirmed in any attempt with probability at most `1 - confidence`.",
+      "properties": {
+        "bound_confidence": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Bound Confidence",
+          "type": "number"
+        },
+        "case_ids": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Case Ids",
+          "type": "array"
+        },
+        "confidence": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "max_attempts": {
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "planned_at": {
+          "format": "date-time",
+          "title": "Planned At",
+          "type": "string"
+        },
+        "trials_per_arm": {
+          "minimum": 1,
+          "title": "Trials Per Arm",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "case_ids",
+        "trials_per_arm",
+        "max_attempts",
+        "confidence",
+        "bound_confidence",
+        "planned_at"
+      ],
+      "title": "ConfirmationPlan",
+      "type": "object"
+    },
     "NegativeControl": {
       "additionalProperties": false,
       "properties": {
@@ -251,6 +302,24 @@
       ],
       "default": null,
       "title": "Comparison Id"
+    },
+    "confirmation_attempts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Confirmation Attempts",
+      "type": "array"
+    },
+    "confirmation_plan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConfirmationPlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "confirmation_run_ids": {
       "items": {

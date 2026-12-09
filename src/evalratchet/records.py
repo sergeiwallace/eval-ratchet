@@ -322,6 +322,23 @@ class AblationEntry(Strict):
     changed_case_ids: list[str] = Field(default_factory=list)
 
 
+class ConfirmationPlan(Strict):
+    """Fixed when a comparison first finds a suspected case; a later config change leaves it.
+
+    Each attempt runs `trials_per_arm` trials of both arms over `case_ids` and compares one-sided
+    Clopper-Pearson bounds at `bound_confidence`, which is `1 - (1 - confidence) / (2 *
+    max_attempts)`: the two bounds of every allowed attempt share the error budget, so a case with
+    no real change is confirmed in any attempt with probability at most `1 - confidence`.
+    """
+
+    case_ids: list[str] = Field(min_length=1)
+    trials_per_arm: int = Field(ge=1)
+    max_attempts: int = Field(ge=1)
+    confidence: float = Field(gt=0, lt=1)
+    bound_confidence: float = Field(gt=0, lt=1)
+    planned_at: datetime
+
+
 class Comparison(Record):
     model_config = ConfigDict(
         extra="forbid",
@@ -344,7 +361,11 @@ class Comparison(Record):
     changed_not_decisive: list[CaseCounts] = Field(default_factory=list)
     confirmation_run_ids: list[str] = Field(default_factory=list)
     verdict: Literal[
-        "keep", "revert", "hold-for-confirmation", "waiver-pending", "keep-with-waiver"
+        "keep",
+        "revert",
+        "hold-for-confirmation",
+        "waiver-pending",
+        "keep-with-waiver",
     ]
     promotable: bool
     waiver_ref: str | None = None
@@ -361,6 +382,9 @@ class Comparison(Record):
     waiver_problems: list[str] = Field(default_factory=list)
     negative_control: NegativeControl | None = None
     ablation: list[AblationEntry] | None = None  # null: no ablation applies
+    # The preregistered confirmation, and the `--confirm` attempts it has used, in launch order.
+    confirmation_plan: ConfirmationPlan | None = None
+    confirmation_attempts: list[str] = Field(default_factory=list)
     # A round is useful when it surfaced a confirmed regression or improvement, here or in its
     # negative control, or a listed human recorded that it informed a decision.
     useful: bool = False

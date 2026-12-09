@@ -57,6 +57,25 @@ def _confirmation(entry: CaseCounts) -> str:
     return f"{c.baseline_passes}/{c.baseline_trials} vs {c.candidate_passes}/{c.candidate_trials}"
 
 
+def _plan(cmp: Comparison) -> list[str]:
+    plan = cmp.confirmation_plan
+    if plan is None:
+        return []
+    cases = ", ".join(f"`{c}`" for c in plan.case_ids)
+    return [
+        "",
+        "#### Confirmation plan",
+        "",
+        f"Fixed when the comparison first held: {plan.trials_per_arm} trials per arm over {cases}, "
+        f"at most {plan.max_attempts} attempt(s). Each attempt compares one-sided Clopper-Pearson "
+        f"bounds at {plan.bound_confidence:.4f}, so a case with no real change is confirmed in "
+        f"any attempt with probability at most {1 - plan.confidence:.4f}. A case is cleared only "
+        "after every allowed attempt completes without confirming it.",
+        "",
+        f"Attempts used: {len(cmp.confirmation_attempts)} of {plan.max_attempts}.",
+    ]
+
+
 def _money(value: float | None) -> str:
     return "n/a" if value is None else f"${value:.4f}"
 
@@ -147,16 +166,18 @@ def render(store: Store, comparison_id: str) -> str:
         lines.append("None.")
     lines.append("")
     lines.append(f"Unchanged cases: {len(cmp.unchanged)}.")
+    lines += _plan(cmp)
     lines += ["", "#### Cost and wall time per solved case", ""]
     runs = [
         ("baseline", store.read_suite_run(cmp.baseline_run_id)),
         ("candidate", store.read_suite_run(cmp.candidate_run_id)),
     ]
-    if len(cmp.confirmation_run_ids) == 2:
-        b_conf, c_conf = cmp.confirmation_run_ids
+    pairs = list(zip(cmp.confirmation_run_ids[::2], cmp.confirmation_run_ids[1::2], strict=True))
+    for n, (b_conf, c_conf) in enumerate(pairs, start=1):
+        label = f" {n}" if len(pairs) > 1 else ""
         runs += [
-            ("baseline confirmation", store.read_suite_run(b_conf)),
-            ("candidate confirmation", store.read_suite_run(c_conf)),
+            (f"baseline confirmation{label}", store.read_suite_run(b_conf)),
+            (f"candidate confirmation{label}", store.read_suite_run(c_conf)),
         ]
     lines += _benchmark(runs)
     if cmp.negative_control is not None:
