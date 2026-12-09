@@ -236,3 +236,14 @@ def test_given_a_venv_whose_pyvenv_cfg_is_not_utf8_when_a_command_trial_runs_the
     (venv / "pyvenv.cfg").write_bytes(b"home = \xff\xfe\n")
     (venv / "bin" / "python3").symlink_to(prefix / "bin" / VERSION)
     assert_passed(*run_python(tmp_path, venv / "bin", "import json"))
+
+
+@needs_bwrap
+def test_given_a_non_interpreter_executable_in_an_interpreter_prefix_when_a_command_trial_runs_then_only_its_bin_is_mounted(
+    tmp_path: Path, prefix: Path
+) -> None:
+    root = launcher_dir(tmp_path / "x", prefix, landmark=True)
+    tool = root / "bin" / "tool"
+    tool.write_text(f"#!/bin/sh\ntest ! -e {root / 'secret'}\n", encoding="utf-8")
+    tool.chmod(0o755)
+    assert_passed(*run_argv(tmp_path, root / "bin", ["tool"]))
