@@ -78,5 +78,5 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = ""
 markers = ["wheel: builds and installs the wheel (slow)"]
