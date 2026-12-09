@@ -2,10 +2,11 @@
 
 Python API (contract section 9)::
 
-    from evalratchet import load_config, run_suite, report, verify_run
+    from evalratchet import load_config, run_suite, compare_runs, report, verify_run
 
     cfg = load_config("evalratchet.toml")
     run = run_suite(cfg, suite="example", arm="baseline")
+    cmp = compare_runs(cfg, "latest", candidate_run_id)
 """
 
 from __future__ import annotations
@@ -19,7 +20,10 @@ _API = {
     "run_suite": "evalratchet.engine",
     "report": "evalratchet.engine",
     "verify_run": "evalratchet.engine",
-    "compare_runs": "evalratchet.engine",
+    "compare_runs": "evalratchet.compare",
+    "require_promotable": "evalratchet.records",
+    "useful_rounds": "evalratchet.rounds",
+    "mark_useful": "evalratchet.rounds",
 }
 
 __all__ = ["__version__", *_API]

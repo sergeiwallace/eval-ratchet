@@ -37,8 +37,18 @@ flowchart LR
 6. The runner-owned writer appends one record per trial to an append-only, hash-chained file
    outside every trial workspace.
 7. `report` states each case's pass count with the failure-rate bound it supports. `compare`
-   joins two runs case by case and refuses unless their comparability keys differ in exactly the
-   declared candidate field.
+   (`evalratchet.compare`) joins two runs case by case and refuses unless their comparability
+   keys differ in exactly the declared candidate field. A case that went from always passing to
+   failing holds the verdict until a fresh confirmation run of both arms, launched through the
+   same engine and ledger with the arms alternating, confirms it by Clopper-Pearson bounds or
+   clears it. Waivers (`evalratchet.waivers`) validate only for a listed human authority. A
+   suite's negative control runs beside every candidate round and folds its verdict in; after a
+   keep, configured clauses are ablated one at a time to find dead ones.
+8. Before any trial, each grader's anchor set (`evalratchet.anchors`) must classify its known
+   cases; the result goes into the comparability key, so a grader change that breaks its anchors
+   makes the round not comparable.
+9. `report --compare` (`evalratchet.report`) renders the advisory markdown for a pull request
+   from records only, and `rounds` counts the useful rounds that a nightly job waits on.
 
 ## What is adopted and what is built
 
@@ -70,6 +80,6 @@ The CLI (`evalratchet.cli`) and the MCP server (`evalratchet.mcp_server`, extra 
 front ends over one module, `evalratchet.commands`: each command loads the config at call time,
 calls the engine and returns the payload that `--json` prints and the tool returns. The Claude
 Code plugin in `plugins/claude-code/` registers the MCP server and carries a skill that tells an
-agent the order of operations (validate, run, report, verify). Optional extras (`mcp`, `otel`,
+agent the order of operations (validate, run, report, compare, verify). Optional extras (`mcp`, `otel`,
 `inspect`) are imported only by the code that needs them, and a missing one is refused with the
 install line.

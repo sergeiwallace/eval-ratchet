@@ -43,6 +43,9 @@ class Suite(Section):
     runner: str = "command"
     split: Literal["development", "sealed"] = "development"
     blocking: bool = False
+    # A suite of unrelated regression cases every candidate round of this suite also runs; a
+    # regression there counts in the verdict like any other (design D-16).
+    negative_control: str | None = None
 
 
 class Seal(Section):
@@ -95,6 +98,21 @@ class Compare(Section):
     confidence: float = Field(default=0.95, gt=0, lt=1)
 
 
+class Clause(Section):
+    id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    # The candidate with this clause left out: a commit or ref when the candidate dimension is
+    # harness_commit, a digest when it is artifact_digest.
+    without: str = Field(min_length=1)
+
+
+class Ablation(Section):
+    clauses: list[Clause] = Field(default_factory=list)
+
+
+class Anchors(Section):
+    dir: str = ""  # empty = <cases_dir>/.anchors, which seal.exclude_paths' "evals" covers
+
+
 class Judges(Section):
     policy_ref: str = ""
 
@@ -131,6 +149,8 @@ class Config(Section):
     admission: Admission = Field(default_factory=Admission)
     budget: Budget = Field(default_factory=Budget)
     compare: Compare = Field(default_factory=Compare)
+    anchors: Anchors = Field(default_factory=Anchors)
+    ablation: Ablation = Field(default_factory=Ablation)
     judges: Judges = Field(default_factory=Judges)
     waivers: Waivers = Field(default_factory=Waivers)
     gate: Gate = Field(default_factory=Gate)
@@ -157,6 +177,12 @@ class Config(Section):
     @property
     def cases_path(self) -> Path:
         return (self.root / home_path(self.project.cases_dir)).resolve()
+
+    @property
+    def anchors_path(self) -> Path:
+        if not self.anchors.dir:
+            return self.cases_path / ".anchors"
+        return (self.root / home_path(self.anchors.dir)).resolve()
 
     @property
     def records_path(self) -> Path:
@@ -236,6 +262,16 @@ def load_config(path: str | Path | None = None) -> Config:
     dupes = sorted({n for n in names if names.count(n) > 1})
     if dupes:
         raise ConfigError(f"{cfg_path}: suites: duplicate suite name(s) {dupes}")
+    for suite in cfg.suites:
+        control = suite.negative_control
+        if control is not None and (control == suite.name or control not in names):
+            raise ConfigError(
+                f"{cfg_path}: suites.{suite.name}.negative_control: {control!r} is not another "
+                "configured suite"
+            )
+    clause_ids = [c.id for c in cfg.ablation.clauses]
+    if len(set(clause_ids)) != len(clause_ids):
+        raise ConfigError(f"{cfg_path}: ablation.clauses: clause ids must be unique")
 
     boundary = cfg.repo_root or cfg.root
     records = cfg.records_path

@@ -46,4 +46,12 @@ Call `verify` with the run id (CLI: `evalratchet verify RUN_ID --json`). `chain:
 record still matches its hash chain. An error names the first break; treat the run as
 untrustworthy and say which record broke.
 
-`compare` is not available in this version and returns a not-implemented error.
+## 5. Compare a candidate with its baseline
+
+Call `compare` with `baseline_run_id` (or `latest`) and the candidate run id (CLI: `evalratchet
+compare BASELINE CANDIDATE --json`). Report the verdict as it is: `keep`, `revert`,
+`hold-for-confirmation`, `waiver-pending` or `keep-with-waiver`, and whether it is promotable. A
+hold is not a keep: call `compare` again with `confirm` set to run the confirmation, which spends
+budget like any round. An error is a refusal; name each difference it lists and do not compare
+the runs some other way. `rounds` says how many rounds were useful and whether a nightly job is
+allowed. Never file a waiver or mark a round useful yourself; those need a listed human.

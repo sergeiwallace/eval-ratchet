@@ -18,7 +18,7 @@ needs_mcp = pytest.mark.skipif(
 )
 CASE = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
 PLUGIN_MCP = Path(__file__).resolve().parents[1] / "plugins" / "claude-code" / ".mcp.json"
-TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "verify"}
+TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "rounds", "verify"}
 
 
 def serve_once(go: Any) -> Any:
@@ -79,7 +79,7 @@ def test_given_the_server_when_tools_are_listed_then_they_are_the_contract_tools
 
     tools = {t.name: t for t in serve_once(go).tools}
     assert set(tools) == TOOLS
-    assert "Not implemented in this version" in tools["compare"].description
+    assert "Keep or revert" in tools["compare"].description
 
 
 @needs_mcp
@@ -95,11 +95,42 @@ def test_given_an_unknown_suite_when_run_suite_is_called_then_it_returns_the_cli
 
 
 @needs_mcp
-def test_given_compare_when_called_then_it_refuses_as_not_implemented(tmp_path: Path) -> None:
-    result = call(project(tmp_path), "compare", {"baseline_run_id": "a", "candidate_run_id": "b"})
+def test_given_two_runs_when_compare_is_called_then_it_returns_the_comparison_compare_json_prints(
+    tmp_path: Path,
+) -> None:
+    from tests.runs import fixture_run
+
+    cfg = project(tmp_path)
+    store = Store(tmp_path / "rec")
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "ppf"}, arm="candidate", minute=5)
+    result = call(cfg, "compare", {"baseline_run_id": "base", "candidate_run_id": "cand"})
+    assert result.is_error is False
+    assert result.structured_content["verdict"] == "hold-for-confirmation"
+    via_cli = cli("compare", "base", "cand", "--config", str(cfg), "--json")
+    assert via_cli.exit_code == 3
+    cli_data = json.loads(via_cli.stdout)
+    for data in (cli_data, result.structured_content):
+        data.pop("compared_at")
+    assert result.structured_content == cli_data
+
+
+@needs_mcp
+def test_given_a_key_mismatch_when_compare_is_called_then_it_returns_the_refusal_as_an_error(
+    tmp_path: Path,
+) -> None:
+    from tests.runs import fixture_run
+
+    cfg = project(tmp_path)
+    store = Store(tmp_path / "rec")
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(
+        store, "cand", {"a": "ppp"}, arm="candidate", minute=5, key_overrides={"effort": "x"}
+    )
+    result = call(cfg, "compare", {"baseline_run_id": "base", "candidate_run_id": "cand"})
     assert result.is_error is True
-    assert result.structured_content["exit_code"] == 1
-    assert "not implemented in this version" in result.structured_content["error"]
+    assert result.structured_content["exit_code"] == 2
+    assert "effort differs outside the candidate dimension" in result.structured_content["error"]
 
 
 @needs_mcp

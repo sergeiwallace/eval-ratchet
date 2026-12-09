@@ -11,6 +11,11 @@ The result is read from the `--json` file, written to a directory only the vendo
 change. The graded arm is `with`: `exit_code` is 0 when its run passed and 1 when it failed (the
 vendor's own exit status is kept in `usage`), and `stdout.txt` holds a summary of both arms. A run
 error naming a credential failure is a host refusal, never a failing trial.
+
+The `without` arm of the same launch is returned as the result's `control`, graded by the same
+graders, and recorded as its own RoundRecords under plugin_arm `without`, so the plugin's
+with-without delta is a comparison like any other. Its cost is the arm's own `costUsd`; the
+`with` record keeps the launch's total, which the ledger settled.
 """
 
 from __future__ import annotations
@@ -83,6 +88,15 @@ def total_cost(result: dict[str, Any] | None) -> float | None:
     if isinstance(top, int | float):
         return float(top)
     return None
+
+
+def _copy_trace(run: dict[str, Any] | None, into: Path) -> Path | None:
+    trace = Path(str(run.get("tracePath") or "")) if run else None
+    if trace is None or not trace.is_absolute() or not trace.is_file():
+        return None
+    target = into / f"trace{trace.suffix}"
+    shutil.copyfile(trace, target)
+    return target
 
 
 class ClaudePluginRunner:
@@ -158,11 +172,33 @@ class ClaudePluginRunner:
         refusal = credential_error(
             self.settings.credential_error_patterns, *errors, read_text(stderr_path)
         )
-        transcript = None
-        trace = Path(str(with_run.get("tracePath") or "")) if with_run else None
-        if trace is not None and trace.is_absolute() and trace.is_file():
-            transcript = art / f"trace{trace.suffix}"
-            shutil.copyfile(trace, transcript)
+        usage = {
+            "process_id": pid,
+            "process_exit_code": code,
+            "provider_cache_state": "unknown",
+            "claude_version": (result or {}).get("claudeVersion"),
+        }
+        control = None
+        if without_run is not None:
+            control_dir = art / "without"
+            control_dir.mkdir(exist_ok=True)
+            control_out = control_dir / "stdout.txt"
+            control_out.write_text(
+                json.dumps({"arm": "without", "without": summary["without"]}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            arm_cost = without_run.get("costUsd")
+            control = TrialResult(
+                exit_state=state,  # type: ignore[arg-type]
+                exit_code=0 if without_run.get("passed") is True else 1,
+                stdout_path=control_out,
+                stderr_path=stderr_path,
+                transcript_path=_copy_trace(without_run, control_dir),
+                started_at=started,
+                ended_at=ended,
+                cost_usd=float(arm_cost) if isinstance(arm_cost, int | float) else None,
+                usage=usage,
+            )
         if with_run is None:
             exit_state, verdict = ("error" if state == "completed" else state), None
         else:
@@ -172,15 +208,11 @@ class ClaudePluginRunner:
             exit_code=verdict,
             stdout_path=stdout_path,
             stderr_path=stderr_path,
-            transcript_path=transcript,
+            transcript_path=_copy_trace(with_run, art),
             started_at=started,
             ended_at=ended,
             cost_usd=0.0 if pid is None else total_cost(result),
-            usage={
-                "process_id": pid,
-                "process_exit_code": code,
-                "provider_cache_state": "unknown",
-                "claude_version": (result or {}).get("claudeVersion"),
-            },
+            usage=usage,
             refusal=f"credential error ({refusal})" if refusal else None,
+            control=control if with_run is not None and not refusal else None,
         )

@@ -26,8 +26,9 @@ from evalratchet.commands import Outcome
 
 INSTRUCTIONS = (
     "evalratchet runs a repository's recorded agent eval suites and keeps hash-chained records. "
-    "Call validate before run_suite, report to read a run's pass counts and bounds, and verify "
-    "to check its record chain."
+    "Call validate before run_suite, report to read a run's pass counts and bounds, compare to "
+    "keep or revert a candidate run against its baseline, rounds to count the useful rounds, "
+    "and verify to check a run's record chain."
 )
 
 
@@ -89,12 +90,25 @@ def build_server(config: Path | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "Compare two runs case by case. Not implemented in this version: it returns a "
-            "not-implemented error until the comparison phase lands."
+            "Keep or revert: compare a candidate run with its baseline case by case and return "
+            "the Comparison, as `compare --json` prints. baseline_run_id may be `latest`. "
+            "confirm launches the fresh confirmation run of both arms a suspected regression "
+            "needs. A key mismatch is an error naming each difference."
         )
     )
-    def compare(baseline_run_id: str, candidate_run_id: str) -> CallToolResult:
-        return _result(lambda: commands.compare(load(), baseline_run_id, candidate_run_id))
+    def compare(
+        baseline_run_id: str, candidate_run_id: str, confirm: bool = False
+    ) -> CallToolResult:
+        return _result(lambda: commands.compare(load(), baseline_run_id, candidate_run_id, confirm))
+
+    @server.tool(
+        description=(
+            "Count the useful rounds (a confirmed regression or improvement, or a human's mark) "
+            "and say whether the nightly job may be enabled; it needs two."
+        )
+    )
+    def rounds() -> CallToolResult:
+        return _result(lambda: commands.rounds(load()))
 
     @server.tool(description="Recompute a run's hash chain; an error names the first break.")
     def verify(run_id: str) -> CallToolResult:

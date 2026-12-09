@@ -19,6 +19,7 @@ from tests.agents import (
     records,
     run,
 )
+from tests.helpers import cli
 
 PLUGIN = {
     "fixture/.claude-plugin/plugin.json": '{"name": "greet"}',
@@ -147,6 +148,73 @@ def test_given_no_result_file_when_the_vendor_exits_then_usage_is_unresolved_and
     code, data = run(cfg)
     assert code == 2
     assert "unresolved" in data["error"]
+
+
+@needs_bwrap
+def test_given_a_with_without_launch_when_recorded_then_the_no_plugin_arm_is_its_own_chained_run(
+    tmp_path: Path, isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake(tmp_path, monkeypatch, {"arm": {"passed": True, "cost": 0.004}})
+    cfg = paid_project(tmp_path, monkeypatch, "claude-plugin", CASE, files=PLUGIN)
+    code, data = run(cfg, trials=2)
+    assert code == 0, data
+    run_id = data["run"]["run_id"]
+    store = Store(tmp_path / "rec")
+    sibling = store.read_suite_run(f"{run_id}-without")
+    assert (sibling.arm, sibling.plugin_arm, sibling.control_of, sibling.state) == (
+        "baseline",
+        "without",
+        run_id,
+        "complete",
+    )
+    without = records(tmp_path, sibling.run_id)
+    with_arm = records(tmp_path, run_id)
+    assert [(r.plugin_arm, r.outcome) for r in without] == [("without", "fail")] * 2
+    assert [r.plugin_arm for r in with_arm] == ["with"] * 2
+    assert {r.trial for r in without} == {1, 2}
+    assert all(r.cost_usd == pytest.approx(0.004) for r in without)
+    assert all(r.trace_ref.endswith("/without") for r in without)
+    assert [w.comparability_key for w in without] == [r.comparability_key for r in with_arm]
+    assert cli("verify", sibling.run_id, "--config", str(cfg)).exit_code == 0
+    assert len(ledger(tmp_path).entries) == 2  # one launch per trial, settled once
+
+
+@needs_bwrap
+def test_given_a_plugin_run_when_compared_with_its_no_plugin_arm_then_the_delta_is_a_comparison_and_confirm_settles_it(
+    tmp_path: Path, isolated_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake(tmp_path, monkeypatch, {"arm": {"passed": True}})
+    cfg = paid_project(tmp_path, monkeypatch, "claude-plugin", CASE, files=PLUGIN)
+    with cfg.open("a", encoding="utf-8") as fh:
+        fh.write("\n[compare]\nconfirm_trials = 6\n")
+    _, data = run(cfg, trials=2)
+    run_id = data["run"]["run_id"]
+
+    result = cli("compare", f"{run_id}-without", run_id, "--config", str(cfg), "--json")
+    delta = json.loads(result.stdout)
+    assert (result.exit_code, delta["verdict"], delta["candidate_dimension"]) == (
+        0,
+        "keep",
+        "plugin_arm",
+    )
+    assert delta["key_diff"] == []
+    assert [(c["case_id"], c["status"]) for c in delta["improvements"]] == [("a", "suspected")]
+    assert Store(tmp_path / "rec").read_suite_run(run_id).state == "complete"
+
+    result = cli("compare", f"{run_id}-without", run_id, "--confirm", "--config", str(cfg), "--json")  # fmt: skip
+    confirmed = json.loads(result.stdout)
+    (entry,) = confirmed["improvements"]
+    assert entry["status"] == "confirmed"
+    assert entry["confirmation"] == {
+        "baseline_passes": 0,
+        "baseline_trials": 6,
+        "candidate_passes": 6,
+        "candidate_trials": 6,
+    }
+    without_conf, with_conf = confirmed["confirmation_run_ids"]
+    assert without_conf == f"{with_conf}-without"
+    rounds = json.loads(cli("rounds", "--config", str(cfg), "--json").stdout)
+    assert (rounds["rounds"], rounds["useful"]) == (0, 0)
 
 
 def test_given_a_paid_plugin_grader_when_the_case_loads_then_it_is_refused(

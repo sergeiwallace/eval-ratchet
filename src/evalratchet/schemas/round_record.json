@@ -247,6 +247,11 @@
           "title": "Detail",
           "type": "string"
         },
+        "deterministic": {
+          "default": false,
+          "title": "Deterministic",
+          "type": "boolean"
+        },
         "judge_family": {
           "anyOf": [
             {
