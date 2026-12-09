@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from evalratchet import signing
 from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import RoundRecord, SuiteRun, canonical_json, record_digest, sha256_text
 
@@ -45,6 +46,13 @@ class VerifyResult:
 class Store:
     def __init__(self, records_dir: Path) -> None:
         self.root = records_dir
+        self._signer: signing.Signer | None = None
+
+    def signer(self) -> signing.Signer:
+        """The runner's signing identity, created under keys/ on first use."""
+        if self._signer is None:
+            self._signer = signing.load_or_create(self.root)
+        return self._signer
 
     def run_dir(self, run_id: str) -> Path:
         return self.root / "runs" / _safe(run_id, "run id")
@@ -94,12 +102,15 @@ class Store:
         return json.loads(lines[-1])["record_sha256"]
 
     def append_record(self, run_id: str, fields: dict[str, Any]) -> RoundRecord:
-        """Chain, validate and append one RoundRecord built from fields (no digests in fields)."""
+        """Chain, sign, validate and append one RoundRecord built from fields (no digests)."""
+        signer = self.signer()
         draft = {**fields, "run_id": run_id, "previous_record_sha256": self._last_digest(run_id)}
+        draft["writer_id"] = signer.writer_id
         draft["record_sha256"] = "0" * 64
         draft["signature"] = None
         payload = RoundRecord.model_validate(draft).model_dump(mode="json")
         payload["record_sha256"] = record_digest(payload)
+        payload["signature"] = signer.sign(payload["record_sha256"])
         record = RoundRecord.model_validate(payload)
         path = self.records_path(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -120,8 +131,9 @@ class Store:
         ]
 
     def verify(self, run_id: str) -> VerifyResult:
-        """Recompute the chain; raise ChainBroken on any missing link or changed payload."""
+        """Recompute the chain and every signature; raise ChainBroken on the first failure."""
         run = self.read_suite_run(run_id)
+        writers = signing.known_writers(self.root)
         path = self.records_path(run_id)
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
         expected_prev = genesis_digest(run_id)
@@ -138,6 +150,7 @@ class Store:
                 raise ChainBroken(f"{run_id}: line {lineno} breaks the chain (link missing)")
             if record_digest(payload) != record.record_sha256:
                 raise ChainBroken(f"{run_id}: line {lineno} payload digest changed")
+            _check_signature(run_id, lineno, record, writers)
             if record.record_id in seen:
                 raise ChainBroken(f"{run_id}: record {record.record_id} appears twice")
             seen.append(record.record_id)
@@ -149,3 +162,18 @@ class Store:
                 f"{run_id}: membership differs from the chain (missing {missing}, unlisted {extra})"
             )
         return VerifyResult(run_id=run_id, records=len(seen), state=run.state)
+
+
+def _check_signature(
+    run_id: str, lineno: int, record: RoundRecord, writers: dict[str, Any]
+) -> None:
+    where = f"{run_id}: line {lineno}"
+    if not record.signature:
+        raise ChainBroken(f"{where} has no signature (unsigned records are refused)")
+    if not record.writer_id:
+        raise ChainBroken(f"{where} has no writer identity")
+    key = writers.get(record.writer_id)
+    if key is None:
+        raise ChainBroken(f"{where} names writer {record.writer_id}, not a writer of this store")
+    if not signing.signature_valid(key, record.record_sha256, record.signature):
+        raise ChainBroken(f"{where} signature does not verify for writer {record.writer_id}")

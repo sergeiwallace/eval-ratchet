@@ -508,7 +508,6 @@ def _record_fields(
         "case_id": spec.case_id,
         "trial": spec.trial,
         "invocation_id": uuid.uuid4().hex,
-        "writer_id": None,
         "author_family": case.record.author.family,
         "seal_tier": key["seal_tier"],
         "dependence": {
