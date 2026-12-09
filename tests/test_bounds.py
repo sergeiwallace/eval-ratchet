@@ -10,6 +10,7 @@ from evalratchet.bounds import (
     ReportCheckFailed,
     case_bound,
     check_report,
+    failure_rate_lower_bound,
     failure_rate_upper_bound,
     zero_failure_bound,
 )
@@ -44,6 +45,31 @@ def test_given_some_failures_when_bounded_then_the_clopper_pearson_upper_limit_i
     assert math.comb(3, 0) * (1 - ub) ** 3 + 3 * ub * (1 - ub) ** 2 == pytest.approx(0.05, abs=1e-9)
     assert failure_rate_upper_bound(0, 3) == pytest.approx(zero_failure_bound(3))
     assert failure_rate_upper_bound(3, 3) == 1.0
+
+
+@pytest.mark.parametrize(
+    ("failures", "k", "lower", "upper"),
+    [
+        # Two-sided 90% Clopper-Pearson limits, i.e. both one-sided 95% limits.
+        (5, 10, 0.2224, 0.7776),
+        (0, 10, 0.0, 0.2589),
+        (10, 10, 0.7411, 1.0),
+        (1, 3, 0.0170, 0.8647),
+    ],
+)
+def test_given_known_counts_when_bounded_then_both_one_sided_limits_match_published_values(
+    failures: int, k: int, lower: float, upper: float
+) -> None:
+    assert failure_rate_lower_bound(failures, k) == pytest.approx(lower, abs=1e-4)
+    assert failure_rate_upper_bound(failures, k) == pytest.approx(upper, abs=1e-4)
+
+
+def test_given_f_failures_when_lower_bounded_then_the_tail_probability_is_alpha() -> None:
+    lb = failure_rate_lower_bound(6, 10)
+    tail = sum(math.comb(10, i) * lb**i * (1 - lb) ** (10 - i) for i in range(6, 11))
+    assert tail == pytest.approx(0.05, abs=1e-9)
+    with pytest.raises(ValueError):
+        failure_rate_lower_bound(11, 10)
 
 
 def test_given_invalid_counts_when_bounded_then_refused() -> None:

@@ -61,6 +61,18 @@ def failure_rate_upper_bound(failures: int, k: int, confidence: float = CONFIDEN
     return hi
 
 
+def failure_rate_lower_bound(failures: int, k: int, confidence: float = CONFIDENCE) -> float:
+    """One-sided Clopper-Pearson lower bound on the failure rate after `failures` in k trials.
+
+    By symmetry it is one minus the upper bound on the pass rate after k - failures passes.
+    """
+    if k < 1 or not 0 <= failures <= k:
+        raise ValueError("need 0 <= failures <= k and k >= 1")
+    if failures == 0:
+        return 0.0
+    return 1 - failure_rate_upper_bound(k - failures, k, confidence)
+
+
 def correlation_reasons(records: list[RoundRecord]) -> list[str]:
     reasons: set[str] = set()
     pids: dict[int, int] = defaultdict(int)
