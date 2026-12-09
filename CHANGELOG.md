@@ -27,6 +27,20 @@
   required: a comparison an older evalratchet wrote is refused, not loaded (breaking, before
   1.0). AblationEntry gains the required `refuted_by`.
 - A negative control's comparison is no longer ablated.
+- Model judges (contract section 13, additive): the `llm` grader and `[judges.models.<name>]`;
+  judge ids (`judge-<16 hex>` over the prompt text, model id and grading parameters), recorded on
+  every judge result and as the comparability key's `judge_id`; the blind, both-orders pairwise
+  protocol with an advisory indeterminate on disagreement and no retry; `same_family` and
+  `item_sha256` on GraderResult. Each judge call is reserved with `Ledger.reserve_call`, and a
+  trial's own reservation now settles before its graders run.
+- Calibration (additive): the JSONL label set, `evalratchet calibrate` with TPR, TNR, Gwet's AC1,
+  confusion counts, the false-revert rate and proposed floors, JudgeCalibration records in
+  `calibrations/`, and `evalratchet review-revert`. `[judges]` gains `confidence`, `label_set`,
+  `models` and `policy`; a non-empty `policy_ref` must name a decision and come with
+  `[judges.policy]`, and a judge blocks only when its calibration on the current label set meets
+  that policy. New MCP tools `judge`, `calibrate` and `review_revert`; Python API `judge_id`,
+  `load_label_set`, `calibrate_judge` and `review_revert`. Judge prompt files and the label set
+  are protected eval assets.
 
 - Contract version 1: config schema, case format, runner and grader protocols, records and CLI
   exit codes ([docs/contracts.md](docs/contracts.md)).

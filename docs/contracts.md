@@ -12,8 +12,9 @@ Contract version: `1`.
 One TOML file at the consuming repository's root (or passed with `--config`). It is read at call
 time on every command, never cached across commands. Unknown keys are an error. Every path
 setting (`records_dir`, `cases_dir`, `seal.scratch_root`, the first word of `admission.command`,
-and the runners' `executable`, `credential_paths`, `ro_paths` and `model_cost_config`) expands a
-leading `~`, `$HOME` or `${HOME}`; no other variable is expanded.
+the runners' `executable`, `credential_paths`, `ro_paths` and `model_cost_config`, and
+`judges.label_set` with each judge's `prompt_file` and first `command` word) expands a leading
+`~`, `$HOME` or `${HOME}`; no other variable is expanded.
 
 ```toml
 schema_version = 1
@@ -94,7 +95,31 @@ reduced = ""                           # the candidate with every dead clause le
                                        # keep-provisional
 
 [judges]
-policy_ref = ""                        # empty = every model judge is advisory
+policy_ref = ""                        # empty = every model judge is advisory; otherwise
+                                       # "decision:<ref>" naming the approved blocking policy,
+                                       # which [judges.policy] states (section 13.4)
+confidence = 0.95                      # the one-sided TPR and TNR bounds calibration reports
+label_set = ""                         # the current label set (section 13.1); empty = none,
+                                       # so no judge can block
+
+[judges.models.reviewer]               # one table per judge an `llm` grader names (13.2)
+command = ["judge-wrapper", "--model", "claude-sonnet-x"]
+                                       # prompt on stdin, one JSON reply on stdout
+model = "claude-sonnet-x"              # priced in [budget.pricing]; enters the judge id
+family = "claude"                      # compared with the case author's family
+prompt_file = "evals/judges/reviewer.md"  # the instructions; enters the judge id
+params = { temperature = 0 }           # grading parameters; enter the judge id
+max_input_tokens = 8000                # a prompt longer than this many bytes is not sent
+max_output_tokens = 300                # enters the judge id
+timeout_s = 120
+pass_env = []                          # environment names the judge command receives
+
+# [judges.policy]                      # required once policy_ref is set; every key required
+# min_positives = 30                   # human-failed units scored
+# min_negatives = 30                   # human-passed units scored
+# tpr_floor = 0.8                      # the TPR lower bound must reach this
+# tnr_floor = 0.8
+# max_age_days = 90                    # an older calibration is revoked
 
 [waivers]
 authorities = []                       # [{id = "...", kind = "human"}]; empty = no waiver validates
@@ -380,10 +405,15 @@ class Grader(Protocol):
 
 `GraderResult`: `type`, `passed` (bool, or null for indeterminate), `blocking` (the case's flag
 AND the grader's authority: a non-deterministic grader is never blocking until a calibration under
-`judges.policy_ref` allows it), `deterministic` (the grader's kind, stamped by the engine; false
-for a model judge even when it blocks; this, not `blocking`, decides AD-5 promotability),
-`detail` (short string, no transcript content), and for judges
-`judge_id`, `judge_family`, `pair_id`, `presentation_order`.
+`judges.policy_ref` allows it, section 13.4), `deterministic` (the grader's kind, stamped by the
+engine; false for a model judge even when it blocks; this, not `blocking`, decides AD-5
+promotability), `detail` (short string, no transcript content), and for judges `judge_id`,
+`judge_family`, `pair_id`, `presentation_order` (1 or 2 on an ordered observation, null on the
+result that counts), `same_family` (true when the judge's family is the case author's) and
+`item_sha256` (the digest a label names the judged item by).
+
+The `llm` grader is the engine's model judge (section 13.2). Its plugin entry point validates the
+spec; called outside the engine, which budgets its calls, it returns an advisory indeterminate.
 
 A trial's outcome is `pass` when every blocking grader passed, `fail` when any blocking grader
 failed, and `error` when the runner did not complete.
@@ -449,7 +479,8 @@ Model section exactly; the engine adds `schema_version` to each.
   fields keep their null defaults, since an older run means the same thing without them.
 - `ComparisonRefusal`: `comparison_id`, `baseline_run_id`, `candidate_run_id`, `error`,
   `exit_code`, `differences[]`, `refused_at`. While it stands the pair has no verdict.
-- `WaiverRecord`, `BudgetLedger`, `JudgeCalibration`: as in the design's Data Model.
+- `WaiverRecord`, `BudgetLedger`: as in the design's Data Model.
+- `JudgeCalibration`: as in the design's Data Model; its fields are defined in section 13.3.
 - `VerifierVerdict`, `ReachResult`: section 11.4.
 
 ### Store layout
@@ -472,6 +503,7 @@ Model section exactly; the engine adds `schema_version` to each.
   keys/writers/<writer_id>.pub       every public key this store has signed with
   verdicts/<diff_sha256>/<id>.json   second-verifier verdicts on fix diffs
   reach/<agent_id>/<id>.json         recorded `fix reach` results
+  calibrations/<judge_id>/<label_set_sha256>.json   each JudgeCalibration (section 13.3)
 ```
 
 `record_sha256` is the SHA-256 of the record's canonical JSON (sorted keys, no whitespace,
@@ -637,6 +669,11 @@ evalratchet report --compare COMPARISON_ID [--format text|markdown] [--json]
 evalratchet compare BASELINE_RUN_ID|latest CANDIDATE_RUN_ID [--confirm] [--json]
 evalratchet rounds [--json]                 count useful rounds; nightly_allowed at two
 evalratchet mark-useful COMPARISON_ID --by ID --reason TEXT
+evalratchet review-revert COMPARISON_ID --outcome upheld|overturned --by ID
+                                            a human's review of a revert (section 13.3)
+evalratchet judge NAME                      a judge's id and whether it may block (13.2)
+evalratchet calibrate JUDGE [--labels PATH] (--verdicts PATH | --run RUN_ID ...)
+                                            score a judge on a label set (section 13.3)
 evalratchet verify RUN_ID                   recompute the chain and every signature
 evalratchet verify --rerun COMPARISON_ID    re-execute the deciding comparison (section 11.5)
 evalratchet trace RUN_ID --case ID [--trial N] [--allow PATH ...]
@@ -710,6 +747,9 @@ Exit codes, fixed:
 | `record_fix_verdict` | `base`, `head`, `author_id`, `author_family`, `verifier_id`, `verifier_kind`, `verdict`, `verifier_family?`, `detail?` | `fix verdict --json`: the VerifierVerdict |
 | `check_agent_reach` | `prefix` (the launcher argv), `agent_id?` | `fix reach --json` |
 | `fix_gate` | `base`, `head`, `author_id`, `author_family`, `launch_sha256` | `fix gate --json`; a hold is not an error, its `decision` says so |
+| `judge` | `name` | `judge --json`: `{judge, judge_id, model, family, blocking}` |
+| `calibrate` | `judge`, `labels?`, `verdicts?`, `run_ids?` | `calibrate --json` |
+| `review_revert` | `comparison_id`, `outcome`, `by` | `review-revert --json`: the Comparison |
 
 The CLI and the tools call the same functions (`evalratchet.commands`). Each result carries the
 JSON as text and as structured content. A refusal or error returns the CLI's `{error,
@@ -741,6 +781,12 @@ from evalratchet import DETERRENCE_SENTENCE, check_fix_diff, record_verdict, fix
 check_fix_diff(cfg, base, head)                     # raises FixDiffRefused naming each path
 record_verdict(cfg, base, head, "fixer", "claude", "reviewer", "agent", "codex", "pass")
 fix_gate(cfg, base, head, "fixer", "claude", launch_sha256)["decision"]  # "ship" or "hold"
+
+from evalratchet import judge_id, load_label_set, calibrate_judge, review_revert
+judge_id(prompt_text, "claude-sonnet-x", {"max_output_tokens": 300})  # "judge-<16 hex>"
+load_label_set(Path("labels.jsonl"))                # -> LabelSet; raises ConfigError on a bad line
+calibrate_judge(cfg, "reviewer", verdicts=Path("verdicts.jsonl"))  # -> the `calibrate --json` payload
+review_revert(cfg, comparison_id, "overturned", by="maintainer")    # -> Comparison
 ```
 
 A refused `compare_runs` raises the same `Refusal` (or `KeyMismatch`) the CLI reports, after
@@ -911,3 +957,132 @@ its host), and any match drops the span with the detector `long opaque token` or
 password`. Both detectors are heuristics over known formats: they make a leak less likely and do
 not prove there is none, so an added path is for text you would accept the reader seeing. Without
 the extra the command refuses (exit 2) and names the install line.
+
+## 13. Model judges and calibration
+
+### 13.1 Label sets
+
+A label set is a JSONL file of human verdicts, one per line, that a consumer exports. It names
+each item by a digest and never holds prompt, response or transcript content; a line with any
+other key is refused.
+
+```json
+{"schema_version": 1, "item_sha256": "<64 hex>", "verdict": "fail", "labeller_id": "reviewer-1", "source_kind": "human-outcome", "pair_id": "pair-<32 hex>"}
+```
+
+- `item_sha256`: the judged item's digest, as the judge's `GraderResult.item_sha256` records it:
+  the SHA-256 of the canonical JSON `[criterion, [sha256 of each response, in the order shown]]`.
+- `verdict`: `pass` (the item meets its criterion) or `fail`. `fail` is the positive class, the
+  verdict a blocking judge acts on.
+- `labeller_id`: who labelled it, a short id.
+- `source_kind`: `human-outcome` (a verdict a person recorded on real work), `sampled-negative`
+  (an item the judge passed, sampled for a person to label) or `anchor` (a hand-labelled anchor
+  item). No other kind loads, so peer-model labels and agent fix passes never enter.
+- `pair_id` (optional): the pair both presentation orders of a pairwise item share. Every line of
+  a pair is one unit, so the pair counts once.
+- `relabel` (optional, anchors only): the same labeller's second labelling of an anchor item.
+
+A labeller who gives the same unit two different verdicts is refused. The label set's digest is
+the SHA-256 of the file's bytes; `[judges] label_set` names the current one.
+
+Judge verdicts for calibration come from a JSONL file of the same shape, `{schema_version,
+judge_id, item_sha256, verdict (pass | fail | indeterminate), pair_id?, presentation_order?}`
+with `pair_id` and `presentation_order` together, or from recorded runs (`--run`), whose ordered
+and pointwise judge results carry the same fields.
+
+### 13.2 Judges and the protocol
+
+A judge under `[judges.models.<name>]` (section 1) is named by an `llm` grader:
+
+```toml
+[[graders]]
+type = "llm"
+spec = { judge = "reviewer", criterion = "The reply names the missing file", reference = "reference.txt" }
+blocking = true                        # still advisory until section 13.4 allows it
+```
+
+`spec` keys: `judge`, `criterion` (one atomic binary criterion, at most 500 characters), `target`
+(`stdout`, the default, `stderr` or `file` with `path` in the clone) and `reference` (optional: a
+file beside case.toml).
+
+The judge id is `judge-<16 hex>`, from the SHA-256 of the canonical JSON of the prompt file's
+text, the model id, the grading parameters (`params` plus `max_output_tokens`) and the engine's
+framing templates. A changed prompt, model or parameter is a new judge id; the command, family,
+limits and environment are not part of it. `evalratchet judge NAME` prints it. A case's judge
+ids, comma-joined, are its comparability key's `judge_id`, so a changed judge makes rounds not
+comparable.
+
+The engine makes each call: it reserves the call with `Ledger.reserve_call` at the model's
+worst-case price for `max_input_tokens` and `max_output_tokens`, runs `command` with the prompt on
+stdin (through the command runner's process path, in the trial's artifacts directory, with
+`PATH`, `LANG`, the engine's `HOME` and `pass_env`), and settles the reservation from the reply.
+The reply is one JSON object on stdout: `{"verdict": ..., "cost_usd": <number>}`. A missing or
+unreadable cost leaves the usage unresolved and fails the round (exit 2), like a runner's; a
+refused reservation refuses the round (exit 2). A prompt longer than `max_input_tokens` bytes is
+not sent and its result is indeterminate. A round with judges needs `[budget]` limits and pricing
+for every judge model before any trial starts, and is refused beside a batch runner, whose open
+reservations a judge call cannot wait on. Engine anchor sets for `llm` are refused: a judge is
+anchored by its label set's anchor items, which calibration grades.
+
+The prompt holds the judge's instructions, the criterion and the responses, nothing about who
+wrote them, the arm or the run. Pointwise (no `reference`), one call asks for `pass` or `fail`.
+Pairwise, the trial's response and the reference are shown in both orders, one call each, asking
+for `first` or `second`; each ordered observation is recorded with `pair_id` and
+`presentation_order` and never blocks. When both orders prefer the same response the result that
+counts carries that verdict (pass when the trial's response is preferred); when they disagree it
+is indeterminate and advisory. Nothing is retried. A reply that is not a verdict is
+indeterminate. A judge whose `family` is the case author's is marked `same_family` and is
+advisory.
+
+### 13.3 Calibration and the report
+
+`evalratchet calibrate JUDGE` takes a configured judge name (its current id) or a judge id, the
+label set (`--labels`, default `[judges] label_set`) and the judge's verdicts (`--verdicts FILE`
+or `--run RUN_ID` repeated, not both). It refuses when the judge has no verdicts there.
+
+Each unit (a pair, or an item with no pair) takes the first label in file order that is not a
+re-label as its reference. The judge's verdict on a pair is the one both orders gave, else
+indeterminate; two verdicts on one item and order are a retry and are refused. A unit with no
+judge verdict is excluded, so is a sampled negative the judge did not pass, and an indeterminate
+unit is counted but not scored.
+
+`JudgeCalibration` (`calibrations/<judge_id>/<label_set_sha256>.json`): `judge_id`,
+`label_set_sha256`, `tp`, `fp`, `tn`, `fn`, `tpr` and `tnr` (null with no unit of the class),
+`gwet_ac1` (the judge against the reference labels), `reviewer_ceiling_ac1` (the two labellers
+sharing the most units; null with one labeller), `test_retest_ac1` (each labeller's re-labelled
+anchors against their first labels; null with none), `sample_size` (scored units, each pair
+once), `confidence_bounds` (`confidence`, `positives`, `negatives`, `tpr_lower_bound` and
+`tnr_lower_bound`, the one-sided Clopper-Pearson lower bounds at `[judges] confidence`,
+`reviewer_pairs`, `retest_pairs`), `anchor_set_version` (`sha256:` over the anchor units and
+their labels, or `none`), `anchor_pass` (every anchor unit judged as labelled; false with none),
+`blocking_policy_ref` (the `policy_ref` it was measured under, null when empty) and
+`measured_at`. AC1 for two raters and a binary verdict is `(pa - pe) / (1 - pe)`, with `pa` the
+observed agreement, `q` the mean of the two raters' positive rates and `pe = 2q(1 - q)`.
+
+The payload is `{calibration, counts, proposed_floors, false_revert, blocking}`: `counts` holds
+`labels`, `units`, `scored`, `indeterminate` and `excluded` by reason; `proposed_floors` the
+evidence-sized proposal (`sample_size`, `positives`, `negatives`, `confidence`, `tpr_floor` and
+`tnr_floor`, the two lower bounds) with a `status` saying it is a proposal; `false_revert` the
+regression suites' rounds with verdict `revert`: `reverts`, `reviewed`, `overturned`, `upheld`,
+`rate` (overturned over reviewed, null with none reviewed), `sample_size` (reviewed),
+`rate_upper_bound` and `confidence`; `blocking` is `{allowed, refusals}` (section 13.4). The text
+form prints the same, with no path or content. `docs/examples/calibration-report.md` is the
+report of the fixture label set in `tests/fixtures/calibration/`.
+
+`evalratchet review-revert COMPARISON_ID --outcome upheld|overturned --by ID` records a review of
+a round whose verdict is `revert` (`review_outcome`, `reviewed_by`, `reviewed_at`); `--by` must be
+a `human` in `[waivers] authorities`. A re-run of the pair keeps the review.
+
+### 13.4 When a judge may block
+
+A judge result blocks only when the case marks the grader `blocking`, the result is determinate,
+it is the result that counts (not an ordered observation), the judge is not of the author's
+family, and none of these refusals applies: `[judges] policy_ref` is empty; `[judges] label_set`
+is empty or unreadable; the judge id has no calibration on the current label set; or that
+calibration fails the policy, which is: measured under a different `policy_ref` or confidence,
+`anchor_pass` false, fewer `positives` or `negatives` than `min_positives` or `min_negatives`, a
+TPR or TNR lower bound below `tpr_floor` or `tnr_floor`, or more than `max_age_days` old. A
+result that may not block records why in `detail` (`advisory: ...`), and `evalratchet judge`
+lists the refusals. Measurement alone never grants blocking: every template keeps `policy_ref`
+empty, and a non-empty one must name a decision (`decision:<ref>`) and come with
+`[judges.policy]`, or the config is refused.

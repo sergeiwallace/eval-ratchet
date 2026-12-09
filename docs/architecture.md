@@ -32,8 +32,12 @@ flowchart LR
    bwrap layer that cannot read the model credential the agent process holds. When usage arrives
    the ledger replaces the reservation with the actual cost; an overshoot or a cost it cannot
    read fails the round.
-5. Graders decide the outcome. Deterministic graders can block; model judges stay advisory until
-   a calibration policy allows them to block.
+5. Graders decide the outcome. Deterministic graders can block; model judges (`evalratchet.judges`,
+   contract section 13) stay advisory until a calibration policy allows them to block. The engine
+   makes each judge call itself through the command runner's process path, reserving it on the
+   round's ledger first, and settles the trial's own reservation before any grader runs. A
+   pairwise judge sees both presentation orders with authorship hidden; disagreement is an
+   advisory indeterminate.
 6. The runner-owned writer appends one record per trial to an append-only, hash-chained file
    outside every trial workspace.
 7. `report` states each case's pass count with the failure-rate bound it supports. `compare`
@@ -67,6 +71,8 @@ flowchart LR
 | Telemetry | OpenTelemetry API, SDK, batch span processor and OTLP/HTTP exporter; the GenAI semantic conventions' `gen_ai.request.model` | Span names and attributes, one warning on a failed export |
 | Plugins | Python entry points | Two groups |
 | Comparator, bounds, budget ledger, admission, calibration | none found that implements them | All of it: these are the gaps |
+| Judge calls | Any model CLI behind a one-line JSON reply, launched by the command runner's process path | The protocol (orders, blinding, ids) and the ledger reservation per call |
+| Agreement statistics | Gwet's AC1 as defined by Gwet; values cross-checked against the `irrCAC` package | A few lines in `evalratchet.calibrate`, so no statistics dependency enters the core |
 
 ## Decisions behind keep or revert
 
