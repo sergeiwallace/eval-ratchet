@@ -73,8 +73,8 @@ flowchart LR
 Vocabulary blinding rests on one practitioner source (the pstack Eval playbook), so the word
 list is exploratory: it stays enforced at admission and is to be revisited once rounds show
 whether blinding changes outcomes or costs admissions. Matching is by whole token with simple
-inflections rather than by substring, because a substring match refused ordinary words such as
-`latest` for `test`. The cost is that a derived word (`evaluation` for `eval`) no longer matches;
+inflections; the substring match it replaced refused ordinary words such as `latest` for
+`test`. The cost is that a derived word (`evaluation` for `eval`) no longer matches;
 a project that wants it lists it.
 
 Confirmation uses a preregistered fixed-N plan: the cases, trials per arm and maximum attempts
@@ -92,8 +92,9 @@ front. The bound is per case; across several suspected cases it is not adjusted.
 was launched and did not complete still uses its place in the plan, because stopping an attempt
 early is itself a way to look at the data.
 
-A keep whose ablation finds a dead clause is a separate verdict, `keep-provisional`, rather than
-a flag on `keep`, so a consumer reading only the verdict or the exit code (3) never sees a keep.
+A keep whose ablation finds a dead clause gets its own verdict, `keep-provisional`, so a consumer
+reading only the verdict or the exit code (3) never sees a keep. A flag on `keep` was the
+alternative considered.
 It becomes final when the reduced candidate, named by `[ablation] reduced`, runs as a candidate
 round with its negative control and keeps against the same baseline. The reduced candidate is
 one config value like the clauses' `without`, since the dead clauses are known only after the
