@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Vocabulary blinding matches whole tokens and simple inflections instead of substrings, so
+  `latest` no longer counts as `test` and `evaluation` no longer counts as `eval` (meaning
+  change of `[admission].vocabulary`).
+- Preregistered confirmation: Comparison gains `confirmation_plan` and `confirmation_attempts`;
+  `[compare] max_confirmation_attempts` (default 1) caps `compare --confirm` attempts, every
+  launched attempt counts, and an attempt past the cap exits 2. `confidence` is now the
+  family-wise confidence per case over every allowed attempt, each one-sided bound tested at
+  `1 - (1 - confidence) / (2m)` (meaning change: at one attempt a bound is now at 0.975 for
+  `confidence = 0.95`). A case is cleared only once every allowed attempt completed.
+- Provisional keep: verdict `keep-provisional` (exit 3, never promotable) for a keep whose
+  ablation found a dead clause, final once `[ablation] reduced` keeps against the same baseline
+  and negative control; Comparison gains `reduction`, SuiteRun gains `reduction_of` (additive).
+- A negative control's comparison is no longer ablated.
+
 - Contract version 1: config schema, case format, runner and grader protocols, records and CLI
   exit codes ([docs/contracts.md](docs/contracts.md)).
 - Vocabulary blinding at admission (`[admission].vocabulary`, case `vocabulary_exempt`) and
