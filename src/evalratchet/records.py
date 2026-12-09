@@ -125,6 +125,7 @@ class EvalCase(Record):
     grants: list[str] = Field(default_factory=list)
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
+    vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 
 
@@ -145,6 +146,9 @@ class SuiteRun(Record):
     state: Literal["running", "complete", "kept", "reverted", "invalid"]
     started_at: datetime
     ended_at: datetime | None = None
+    solved_cases: int = Field(default=0, ge=0)
+    cost_per_solved_case_usd: float | None = Field(default=None, ge=0)
+    wall_seconds_per_solved_case: float | None = Field(default=None, ge=0)
 
 
 # RoundRecord ----------------------------------------------------------------------------------
@@ -179,6 +183,14 @@ class ComparabilityKey(Strict):
 KEY_FIELDS = tuple(ComparabilityKey.model_fields)
 
 
+ADMISSION_OUTPUT_MAX = 1000
+
+
+class AdmissionReading(Strict):
+    exit_code: int
+    output: str = Field(max_length=ADMISSION_OUTPUT_MAX)
+
+
 class GraderResult(Strict):
     type: str
     passed: bool | None
@@ -206,7 +218,9 @@ class RoundRecord(Record):
     outcome: Literal["pass", "fail", "error"]
     grader_results: list[GraderResult]
     trace_ref: str | None
-    cost_usd: float = Field(ge=0)
+    cost_usd: float | None = Field(ge=0)
+    wall_seconds: float = Field(ge=0)
+    admission: AdmissionReading | None
     started_at: datetime
     ended_at: datetime
     previous_record_sha256: Sha256

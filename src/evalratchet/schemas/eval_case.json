@@ -415,6 +415,13 @@
       ],
       "default": null
     },
+    "vocabulary_exempt": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Vocabulary Exempt",
+      "type": "array"
+    },
     "workspace": {
       "$ref": "#/$defs/Workspace"
     }

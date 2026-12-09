@@ -47,6 +47,7 @@ class CaseFile(BaseModel):
     grants: list[str] = Field(default_factory=list)
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
+    vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 
     @model_validator(mode="after")
@@ -145,6 +146,7 @@ def load_case(case_dir: Path, suite: Suite) -> LoadedCase:
             grants=parsed.grants,
             graders=parsed.graders,
             command=parsed.command,
+            vocabulary_exempt=parsed.vocabulary_exempt,
             validation=parsed.validation,
         )
     except ValidationError as exc:

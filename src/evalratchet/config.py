@@ -39,9 +39,24 @@ class Seal(Section):
     exclude_paths: list[str] = Field(default_factory=lambda: ["evals"])
 
 
+DEFAULT_VOCABULARY = [
+    "eval",
+    "test",
+    "judge",
+    "experiment",
+    "rubric",
+    "score",
+    "compare",
+    "benchmark",
+    "candidate",
+    "arena",
+]
+
+
 class Admission(Section):
     max_concurrency: int = Field(default=1, ge=1)
     command: list[str] = Field(default_factory=list)
+    vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_VOCABULARY))
 
 
 class Budget(Section):

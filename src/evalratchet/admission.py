@@ -34,6 +34,7 @@ from evalratchet.engine import build_runner
 from evalratchet.errors import AdmissionRefused, CaseError, ConfigError, Refusal, describe
 from evalratchet.protocols import TrialSpec
 from evalratchet.records import AdversarialResult, EvalCase, TaskValidityReview, Validation
+from evalratchet.vocabulary import vocabulary_hits
 
 REFERENCE_DIR = "reference"
 NULL_DIR = "null"
@@ -237,7 +238,7 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
     case_dir = case_dir.resolve()
     suite = find_case_suite(cfg, case_dir)
     case = load_case(case_dir, suite)
-    problems = case_problems(cfg, case)
+    problems = case_problems(cfg, case) + vocabulary_hits(cfg, case)
     if problems:
         raise AdmissionRefused("; ".join(problems))
     reference = case_dir / REFERENCE_DIR

@@ -8,7 +8,6 @@ import random
 import secrets
 import shutil
 import subprocess
-import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -26,13 +25,22 @@ from evalratchet.errors import ConfigError, Refusal, SealRefused, describe
 from evalratchet.logging import bind_contextvars, get_logger, unbind_contextvars
 from evalratchet.protocols import Runner, RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import (
+    ADMISSION_OUTPUT_MAX,
     KEY_FIELDS,
+    AdmissionReading,
     GraderResult,
+    RoundRecord,
     SuiteRun,
     canonical_json,
     sha256_text,
 )
-from evalratchet.seal import fixture_commit, resolve_commit, scratch_base, sealed_clone
+from evalratchet.seal import (
+    fixture_commit,
+    neutral_dir,
+    resolve_commit,
+    scratch_base,
+    sealed_clone,
+)
 from evalratchet.store import Store, new_run_id
 
 ADMIT, HOLD = 0, 2
@@ -46,6 +54,7 @@ class TrialOutcome:
     result: TrialResult | None
     commit: str | None
     detail: str = ""
+    admission: AdmissionReading | None = None
 
 
 def build_runner(cfg: Config, name: str) -> Runner:
@@ -77,9 +86,7 @@ def workspace_source(
     """Yield (clone source, pinned commit) for a case's workspace."""
     ws = case.record.workspace
     if ws.fixture is not None:
-        base = Path(
-            tempfile.mkdtemp(prefix="evalratchet-fixture-", dir=scratch_base(cfg.scratch_path))
-        )
+        base = neutral_dir(scratch_base(cfg.scratch_path))
         try:
             src = base / "src"
             sha = fixture_commit(case.case_dir / ws.fixture, src)
@@ -105,20 +112,17 @@ def workspace_source(
     yield repo, ws.commit or ""
 
 
-def run_admission_command(cfg: Config, log: Any) -> None:
+def read_admission(cfg: Config) -> AdmissionReading | None:
+    """Run the admission command; return its exit code and combined output, or None if unset."""
     argv = cfg.admission.command
     if not argv:
-        return
+        return None
     try:
-        code = subprocess.run(argv, capture_output=True, timeout=300).returncode
+        out = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SealRefused(f"admission command could not run: {exc}") from exc
-    if code == ADMIT:
-        return
-    if code == HOLD:
-        log.info("admission.hold", detail="trials run one at a time")
-        return
-    raise SealRefused(f"admission command refused the trial (exit {code})")
+    text = out.stdout.decode("utf-8", "replace")[:ADMISSION_OUTPUT_MAX]
+    return AdmissionReading(exit_code=out.returncode, output=text)
 
 
 def _grade(case: LoadedCase, result: TrialResult, ws: TrialWorkspace) -> list[GraderResult]:
@@ -161,8 +165,13 @@ def execute_trial(
 ) -> TrialOutcome:
     """Admit, seal, run and grade one trial. Refusals become an `error` outcome."""
     log = get_logger()
+    reading: AdmissionReading | None = None
     try:
-        run_admission_command(cfg, log)
+        reading = read_admission(cfg)
+        if reading is not None and reading.exit_code == HOLD:
+            log.info("admission.hold", detail="trials run one at a time")
+        elif reading is not None and reading.exit_code != ADMIT:
+            raise SealRefused(f"admission command refused the trial (exit {reading.exit_code})")
         with (
             workspace_source(cfg, case, harness_commit) as (source, commit),
             sealed_clone(
@@ -189,8 +198,8 @@ def execute_trial(
                 result = runner.run_trial(case.record, ws, spec)
                 grades = _grade(case, result, ws) if result.exit_state == "completed" else []
     except Refusal as exc:
-        return TrialOutcome("error", [], None, None, detail=str(exc)[:300])
-    return TrialOutcome(decide(result, grades), grades, result, commit)
+        return TrialOutcome("error", [], None, None, detail=str(exc)[:300], admission=reading)
+    return TrialOutcome(decide(result, grades), grades, result, commit, admission=reading)
 
 
 def comparability_key(
@@ -227,6 +236,24 @@ def normalized_key(keys: dict[str, dict[str, Any]], dimension: str | None) -> st
 
 def _host_id() -> str:
     return "host-" + hashlib.sha256(platform.node().encode()).hexdigest()[:12]
+
+
+def solved_rates(records: list[RoundRecord]) -> dict[str, Any]:
+    """Solved cases (every trial passed) and cost and wall time per solved case."""
+    by_case: dict[str, list[RoundRecord]] = {}
+    for rec in records:
+        by_case.setdefault(rec.case_id, []).append(rec)
+    solved = sum(all(r.outcome == "pass" for r in recs) for recs in by_case.values())
+    costs = [r.cost_usd for r in records]
+    known_cost = None if any(c is None for c in costs) else sum(c for c in costs if c is not None)
+    wall = sum(r.wall_seconds for r in records)
+    return {
+        "solved_cases": solved,
+        "cost_per_solved_case_usd": known_cost / solved
+        if solved and known_cost is not None
+        else None,
+        "wall_seconds_per_solved_case": wall / solved if solved else None,
+    }
 
 
 def run_suite(
@@ -308,6 +335,7 @@ def run_suite(
     order = [(c, t) for c in cases for t in range(1, k + 1)]
     rng.shuffle(order)
     members: list[str] = []
+    written: list[RoundRecord] = []
     try:
         with telemetry.run_span(run_id, suite, arm):
             log.info("run.started", suite=suite, arm=arm, cases=len(cases), trials=k)
@@ -325,9 +353,11 @@ def run_suite(
                     model=identity.agent_model,
                 )
                 record = store.append_record(
-                    run_id, _record_fields(run, case, spec, out, keys[case.case_id], started)
+                    run_id,
+                    _record_fields(run, case, spec, out, keys[case.case_id], identity.spends),
                 )
                 members.append(record.record_id)
+                written.append(record)
                 log.info("trial.finished", outcome=out.outcome, detail=out.detail or None)
             unbind_contextvars("case_id", "trial")
             run = run.model_copy(
@@ -335,6 +365,7 @@ def run_suite(
                     "member_record_ids": members,
                     "state": "complete",
                     "ended_at": datetime.now(UTC),
+                    **solved_rates(written),
                 }
             )
             store.write_suite_run(run)
@@ -358,7 +389,7 @@ def _record_fields(
     spec: TrialSpec,
     out: TrialOutcome,
     key: dict[str, Any],
-    run_started: datetime,
+    spends: bool,
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
     result = out.result
@@ -387,7 +418,9 @@ def _record_fields(
         "outcome": out.outcome,
         "grader_results": [g.model_dump() for g in out.grader_results],
         "trace_ref": f"runs/{run.run_id}/artifacts/{spec.case_id}/{spec.trial}",
-        "cost_usd": result.cost_usd if result else 0.0,
+        "cost_usd": (result.cost_usd if result else 0.0) if spends else None,
+        "wall_seconds": (result.ended_at - result.started_at).total_seconds() if result else 0.0,
+        "admission": out.admission.model_dump() if out.admission else None,
         "started_at": started,
         "ended_at": result.ended_at if result else now,
     }

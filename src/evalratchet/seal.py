@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -23,11 +24,15 @@ from evalratchet.errors import SealRefused
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 UNPACK = ["-c", "fetch.unpackLimit=2147483647", "-c", "transfer.unpackLimit=2147483647"]
+# Trial-visible names stay neutral (vocabulary blinding): no engine name, no measuring words.
+TRIAL_DIR_PATTERN = "w-xxxxxxxx"
+CLONE_DIR = "repo"
+HOME_DIR = "home"
 FIXTURE_IDENTITY = {
-    "GIT_AUTHOR_NAME": "evalratchet",
-    "GIT_AUTHOR_EMAIL": "fixture@evalratchet.invalid",
-    "GIT_COMMITTER_NAME": "evalratchet",
-    "GIT_COMMITTER_EMAIL": "fixture@evalratchet.invalid",
+    "GIT_AUTHOR_NAME": "w",
+    "GIT_AUTHOR_EMAIL": "w@example.invalid",
+    "GIT_COMMITTER_NAME": "w",
+    "GIT_COMMITTER_EMAIL": "w@example.invalid",
     "GIT_AUTHOR_DATE": "2000-01-01T00:00:00+0000",
     "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+0000",
 }
@@ -65,6 +70,18 @@ def check_free_space(where: Path, min_free_mb: int) -> None:
         raise SealRefused(f"free space {free_mb} MB at {where} is below the {min_free_mb} MB floor")
 
 
+def neutral_dir(parent: Path) -> Path:
+    """Create `<parent>/w-<8 hex>`; the name never carries a measuring word."""
+    for _ in range(100):
+        path = parent / f"w-{secrets.token_hex(4)}"
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return path.resolve()
+    raise SealRefused(f"could not create a trial directory under {parent}")
+
+
 def scratch_base(scratch_root: Path | None) -> Path:
     base = scratch_root or Path(tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
@@ -77,7 +94,7 @@ def fixture_commit(fixture: Path, dest: Path) -> str:
     env = _git_env(FIXTURE_IDENTITY)
     git(dest, "init", "-q", env=env)
     git(dest, "add", "-A", env=env)
-    git(dest, "commit", "-q", "--allow-empty", "-m", "evalratchet fixture", env=env)
+    git(dest, "commit", "-q", "--allow-empty", "-m", "fixture", env=env)
     return resolve_commit(dest, "HEAD")
 
 
@@ -167,12 +184,12 @@ def sealed_clone(
         raise SealRefused(f"pinned commit {commit!r} is not a full commit id")
     parent = scratch_base(scratch_root)
     check_free_space(parent, min_free_mb)
-    base = Path(tempfile.mkdtemp(prefix="evalratchet-trial-", dir=parent)).resolve()
+    base = neutral_dir(parent)
     try:
         if git_toplevel(base) is not None:
             raise SealRefused(f"trial directory {base} is inside a repository")
-        clone = base / "repo"
-        home = base / "home"
+        clone = base / CLONE_DIR
+        home = base / HOME_DIR
         clone.mkdir()
         home.mkdir()
         git(clone, "init", "-q")

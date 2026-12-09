@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "AdmissionReading": {
+      "additionalProperties": false,
+      "properties": {
+        "exit_code": {
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "output": {
+          "maxLength": 1000,
+          "title": "Output",
+          "type": "string"
+        }
+      },
+      "required": [
+        "exit_code",
+        "output"
+      ],
+      "title": "AdmissionReading",
+      "type": "object"
+    },
     "ComparabilityKey": {
       "additionalProperties": false,
       "description": "Every field is required. Null means \"not applicable to this runner\", never \"omitted\".",
@@ -302,6 +322,16 @@
   },
   "additionalProperties": false,
   "properties": {
+    "admission": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AdmissionReading"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "arm": {
       "enum": [
         "baseline",
@@ -329,9 +359,16 @@
       "$ref": "#/$defs/ComparabilityKey"
     },
     "cost_usd": {
-      "minimum": 0,
-      "title": "Cost Usd",
-      "type": "number"
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Cost Usd"
     },
     "dependence": {
       "$ref": "#/$defs/Dependence"
@@ -442,6 +479,11 @@
       "title": "Trial",
       "type": "integer"
     },
+    "wall_seconds": {
+      "minimum": 0,
+      "title": "Wall Seconds",
+      "type": "number"
+    },
     "writer_id": {
       "anyOf": [
         {
@@ -470,6 +512,8 @@
     "grader_results",
     "trace_ref",
     "cost_usd",
+    "wall_seconds",
+    "admission",
     "started_at",
     "ended_at",
     "previous_record_sha256",

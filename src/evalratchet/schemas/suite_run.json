@@ -25,6 +25,19 @@
       "title": "Case Set Sha256",
       "type": "string"
     },
+    "cost_per_solved_case_usd": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cost Per Solved Case Usd"
+    },
     "ended_at": {
       "anyOf": [
         {
@@ -82,6 +95,12 @@
       "title": "Schema Version",
       "type": "integer"
     },
+    "solved_cases": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Solved Cases",
+      "type": "integer"
+    },
     "split": {
       "enum": [
         "development",
@@ -114,6 +133,19 @@
       "minimum": 1,
       "title": "Trial Count",
       "type": "integer"
+    },
+    "wall_seconds_per_solved_case": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Wall Seconds Per Solved Case"
     }
   },
   "required": [

@@ -51,7 +51,9 @@ def round_fields(record_id: str = "r1", case_id: str = "c1", trial: int = 1) -> 
         "outcome": "pass",
         "grader_results": [{"type": "exit_code", "passed": True, "blocking": True}],
         "trace_ref": "artifacts/c1/1/stdout.txt",
-        "cost_usd": 0.0,
+        "cost_usd": None,
+        "wall_seconds": 0.5,
+        "admission": None,
         "started_at": NOW.isoformat(),
         "ended_at": NOW.isoformat(),
     }

@@ -29,6 +29,8 @@ exclude_paths = ["evals"]              # removed from every trial clone
 max_concurrency = 1
 command = []                           # optional argv run before each trial: exit 0 admit,
                                        # 2 hold (one at a time), anything else refuses the trial
+vocabulary = ["eval", "test", "judge", "experiment", "rubric", "score", "compare", "benchmark",
+              "candidate", "arena"]       # admission refuses these in trial-visible case material
 
 [budget]
 limit_source = ""                      # required once any runner can spend money
