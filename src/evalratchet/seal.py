@@ -49,6 +49,12 @@ def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _local_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for git work on a repository the engine made: no global config either, so
+    the host's hooks, templates and filters never run in or change a fixture or a trial clone."""
+    return _git_env({"GIT_CONFIG_GLOBAL": os.devnull, **(extra or {})})
+
+
 def git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
     out = subprocess.run(
         ["git", *args],
@@ -93,7 +99,7 @@ def scratch_base(scratch_root: Path | None) -> Path:
 def fixture_commit(fixture: Path, dest: Path) -> str:
     """Copy a fixture tree into a new repository at dest; return its deterministic commit."""
     shutil.copytree(fixture, dest)
-    env = _git_env(FIXTURE_IDENTITY)
+    env = _local_env(FIXTURE_IDENTITY)
     git(dest, "init", "-q", env=env)
     git(dest, "add", "-A", env=env)
     git(dest, "commit", "-q", "--allow-empty", "-m", "fixture", env=env)
@@ -235,7 +241,8 @@ def _copy_template(src: Path, dest: Path) -> None:
         shutil.copytree(src / ".git", dest / ".git", symlinks=True)
     except OSError as exc:
         raise SealRefused(f"copying the sealed template failed: {exc}") from exc
-    git(dest, "-c", PARALLEL_CHECKOUT, "checkout-index", "--all", "--index", "--quiet")
+    git(dest, "-c", PARALLEL_CHECKOUT, "checkout-index", "--all", "--index", "--quiet",
+        env=_local_env())  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -295,11 +302,11 @@ class SealStore:
         try:
             clone = base / CLONE_DIR
             clone.mkdir()
-            git(clone, "init", "-q")
+            git(clone, "init", "-q", env=_local_env())
             git(clone, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head",
                 source, commit)  # fmt: skip
             git(clone, "-c", PARALLEL_CHECKOUT, "-c", "advice.detachedHead=false", "checkout", "-q",
-                "--detach", commit)  # fmt: skip
+                "--detach", commit, env=_local_env())  # fmt: skip
             purged = _purge_excluded(clone, exclude_paths)
             verify_isolation(clone, commit, purged)
         except BaseException:

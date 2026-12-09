@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -199,3 +200,39 @@ def test_given_a_copy_that_fails_its_check_when_a_trial_would_start_then_it_neve
     finally:
         store.close()
     assert list((tmp_path / "scratch").iterdir()) == []
+
+
+HOOKED = """
+prompt = "true"
+
+[command]
+argv = ["bash", "-c", "test ! -e hooked && test ! -e .git/hooks/commit-msg"]
+requires = ["git"]
+
+[[graders]]
+type = "exit_code"
+spec = { equals = 0 }
+"""
+
+
+def test_given_host_git_hooks_when_fixtures_and_templates_are_made_then_none_runs(
+    tmp_path: Path, isolated_home: Path
+) -> None:
+    cfg = self_project(tmp_path, body=HOOKED)
+    write_case(tmp_path / "harness", "f1", HOOKED)
+    git(tmp_path / "harness", "add", "-A")
+    git(tmp_path / "harness", "commit", "-qm", "f1")
+    hooks = tmp_path / "host-hooks"
+    hooks.mkdir()
+    for name, body in (("commit-msg", "exit 1"), ("post-checkout", "touch hooked")):
+        (hooks / name).write_text(f"#!/bin/sh\n{body}\n")
+        (hooks / name).chmod(0o755)
+    template = tmp_path / "host-template"
+    shutil.copytree(hooks, template / "hooks")
+    (isolated_home / ".gitconfig").write_text(
+        f"[core]\n\thooksPath = {hooks}\n[init]\n\ttemplateDir = {template}\n"
+    )
+    code, run_id = run(cfg, 1)
+    records = Store(tmp_path / "rec").read_records(run_id)
+    assert sorted((r.case_id, r.outcome) for r in records) == [("c1", "pass"), ("f1", "pass")]
+    assert code == 0
