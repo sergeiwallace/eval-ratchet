@@ -315,3 +315,14 @@ def test_given_a_glob_in_protected_paths_when_run_then_the_config_is_refused_wit
     assert code == 2, data
     assert "'checks/*.sh' holds a glob character" in data["error"]
     assert "name the directory" in data["error"]
+
+
+def test_given_the_repository_root_in_protected_paths_when_run_then_the_config_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(tmp_path, {"check.sh": "exit 0\n"}, ["."], "true", ["sh", "check.sh"])
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'.' is the repository root" in data["error"]

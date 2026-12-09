@@ -32,7 +32,7 @@ from evalratchet.errors import (
     SealRefused,
     describe,
 )
-from evalratchet.integrity import clone_protected_paths, protected_targets
+from evalratchet.integrity import protected_targets
 from evalratchet.logging import bind_contextvars, get_logger, unbind_contextvars
 from evalratchet.protocols import Runner, RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import (
@@ -184,7 +184,7 @@ def restore_clone(cfg: Config, case: LoadedCase, source: str, clone: SealedClone
     graders = case.record.graders
     if case.record.workspace.fixture is not None or not any(_reads_clone(g) for g in graders):
         return Restored()
-    rels = clone_protected_paths(cfg) if _is_config_repo(cfg, source) else []
+    rels = cfg.clone_protected_paths() if _is_config_repo(cfg, source) else []
     named = {
         i: _argv_paths(g.spec.get("argv")) for i, g in enumerate(graders) if g.type == "command"
     }

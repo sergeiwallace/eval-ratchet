@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tomllib
@@ -316,6 +317,21 @@ class Config(Section):
     def integrity_paths(self) -> list[Path]:
         return [(self.root / home_path(p)).resolve() for p in self.integrity.protected_paths]
 
+    def clone_protected_paths(self) -> list[str]:
+        """The `[integrity] protected_paths` entries inside the config's repository, relative to
+        its root, as written and as resolved: what the engine restores in a trial's clone of
+        that repository before a grader reads it (contract section 4.1)."""
+        root = self.repo_root
+        if root is None:
+            return []
+        found: set[str] = set()
+        for raw in self.integrity.protected_paths:
+            named = self.root / home_path(raw)
+            for path in (Path(os.path.abspath(named)), named.resolve()):
+                if path != root and path.is_relative_to(root):
+                    found.add(path.relative_to(root).as_posix())
+        return sorted(found)
+
     def suite(self, name: str) -> Suite:
         for suite in self.suites:
             if suite.name == name:
@@ -361,6 +377,22 @@ def find_config(start: Path | None = None) -> Path:
     raise ConfigError(f"no {CONFIG_NAME} in {here} or any parent; run `evalratchet init`")
 
 
+def _check_protected(cfg: Config, cfg_path: Path) -> None:
+    """Refuse a protected path that is the repository root: restoring it before grading would
+    undo the trial's own work, and the key names the files a grader depends on, not the whole
+    repository."""
+    root = cfg.repo_root
+    if root is None:
+        return
+    for raw in cfg.integrity.protected_paths:
+        named = cfg.root / home_path(raw)
+        if root in (Path(os.path.abspath(named)), named.resolve()):
+            raise ConfigError(
+                f"{cfg_path}: integrity.protected_paths: {raw!r} is the repository root; list "
+                "the check scripts and the files they read instead"
+            )
+
+
 def load_config(path: str | Path | None = None) -> Config:
     """Read and check the config. Raises ConfigError naming the file and the bad field."""
     cfg_path = home_path(str(path)).resolve() if path else find_config()
@@ -388,6 +420,7 @@ def load_config(path: str | Path | None = None) -> Config:
                 f"{cfg_path}: suites.{suite.name}.negative_control: {control!r} is not another "
                 "configured suite"
             )
+    _check_protected(cfg, cfg_path)
     clause_ids = [c.id for c in cfg.ablation.clauses]
     if len(set(clause_ids)) != len(clause_ids):
         raise ConfigError(f"{cfg_path}: ablation.clauses: clause ids must be unique")

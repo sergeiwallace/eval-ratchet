@@ -176,22 +176,6 @@ def _lexical_assets(cfg: Config) -> list[Path]:
     return paths
 
 
-def clone_protected_paths(cfg: Config) -> list[str]:
-    """The `[integrity] protected_paths` entries inside the config's repository, relative to its
-    root, as written and as resolved: what the engine restores in a trial's clone of that
-    repository before a grader reads it (contract section 4.1)."""
-    root = cfg.repo_root
-    if root is None:
-        return []
-    found: set[str] = set()
-    for raw in cfg.integrity.protected_paths:
-        named = cfg.root / home_path(raw)
-        for path in (Path(os.path.abspath(named)), named.resolve()):
-            if path != root and path.is_relative_to(root):
-                found.add(path.relative_to(root).as_posix())
-    return sorted(found)
-
-
 def protected_repo_paths(cfg: Config) -> tuple[list[str], list[str]]:
     """The protected paths inside the config's repository, relative to its root, and the eval
     assets outside it, which a diff of the repository cannot change and this check cannot see."""
