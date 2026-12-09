@@ -10,8 +10,13 @@
   never writes outside the clone. A gone template, or a script a `command` grader runs that is
   absent at the pinned commit, refuses the trial with exit 2. Each grader result records the
   restored files in `restored_paths` (`{path, sha256}`) and, for a `command` grader, the files
-  its argv names that no protected path covers in `unprotected_paths`. `exit_code` graders and
-  `{ fixture }` workspaces are graded as before.
+  its argv names that no protected path covers in `unprotected_paths`, a hint drawn from argv
+  only. `protected_paths` is the author's list of everything a grader depends on, so a file a
+  check script sources or imports must be listed. `exit_code` graders and `{ fixture }`
+  workspaces are graded as before.
+- Breaking: config load refuses (exit 2) a `protected_paths` entry holding a glob character
+  (`*`, `?`, `[`), one that is the repository root, and a symlink at or under a protected path
+  whose target no protected path inside the repository covers.
 
 ## 0.2.1 (2026-12-09)
 

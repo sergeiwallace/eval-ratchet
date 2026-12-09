@@ -451,34 +451,49 @@ every process it started have exited (each runner launches the trial through the
 PID namespace ends with it), and before any grader that reads the clone runs, the engine
 restores every `[integrity] protected_paths` entry inside the config's repository (as written
 and as resolved) in that clone from the run's sealed template at the arm's pinned commit, never
-from the trial's own `.git`:
+from the trial's own `.git`.
+
+`protected_paths` is the author's declared dependency closure for every grader that reads the
+clone: list each check script and every file it sources, imports or reads, or name the
+directory that holds them. The engine restores only what is listed. Entries are literal paths:
+one holding `*`, `?` or `[` refuses the config (exit 2), and so does one that is the repository
+root, whose restore would undo the trial's own work. A symlink at or under a protected path must
+name a target inside the repository that a protected path covers; config load checks the
+working tree and refuses (exit 2) naming the link, and the restore checks the pinned commit the
+same way, so the target is restored and digested beside the link.
 
 - Each path is reached one real directory at a time from the clone root, never through a link.
   A protected path, or a parent directory of it, that the trial replaced with a symlink, an
   entry of another type or a hard link is removed without being followed and written fresh, so
   no write lands outside the clone or in a file linked to it.
 - A deleted protected file is recreated. A protected directory ends with exactly the pinned
-  commit's files: rewritten ones are restored and added ones removed, permissions included.
-- A path absent at the pinned commit, or under `seal.exclude_paths`, is left absent.
+  commit's files: rewritten ones are restored and added ones removed. Each file gets its pinned
+  mode (0644 or 0755) whatever the engine's umask.
+- A path absent at the pinned commit, or under `seal.exclude_paths`, is left absent. It is
+  reached through real directories too: a parent that is not a directory is replaced with what
+  the pinned commit holds there, or removed, and whatever is at the path is removed.
 - Every written file is read back and its sha256 checked against the pinned blob, whose git
   object id is checked too.
 
 Each result of a grader that reads the clone lists what was restored in `restored_paths`
-(`{path, sha256}`, a link recorded by its target), so `verify --rerun` re-derives the same
-digests from the same commit. A grader declares `reads_clone = False` when it does not read the
-clone (`exit_code` does); a plugin that does not say is taken to read it. A case whose graders
-do not read the clone, and every `{ fixture }` workspace, is graded with no restore.
+(`{path, sha256}`; for a link, the sha256 of its link text), so `verify --rerun` re-derives the
+same digests from the same commit. A grader declares `reads_clone = False` when it does not read
+the clone (`exit_code` does); a plugin that does not say is taken to read it. A case whose
+graders do not read the clone, and every `{ fixture }` workspace, is graded with no restore.
 
 A gone template, a path absent at the commit that a `command` grader's argv names under a
-protected path, a pinned entry that is neither a file nor a link (a submodule), or a write that
-cannot be done safely refuses the trial (exit 2, the reason naming the path, no RoundRecord
-written), and no grader runs.
+protected path, a pinned symlink whose target the restore does not write, a pinned entry that is
+neither a file nor a link (a submodule), or a write that cannot be done safely refuses the trial
+(exit 2, the reason naming the path, no RoundRecord written), and no grader runs.
 
-A `command` grader's argv word that names a file at the pinned commit not under any protected
-path (a relative word that is not an option and does not climb out with `..`) is recorded in that
-result's `unprotected_paths` and does not refuse the trial: argv words cannot be told from paths
-reliably, and a suite may grade with repository code the change under test is meant to edit.
-Read a pass with an entry there as one the trial could have reached.
+`unprotected_paths` is a best-effort hint drawn from argv only. A `command` grader's argv word
+that names a file at the pinned commit not under any protected path (a relative word that is not
+an option and does not climb out with `..`) is recorded there and does not refuse the trial:
+argv words cannot be told from paths reliably, and a suite may grade with repository code the
+change under test is meant to edit. A file the script sources or imports, or a path inside a
+shell string, never appears there; the engine does not infer a script's dependencies, so the
+author lists them in `protected_paths`. Read a pass with an entry there as one the trial could
+have reached.
 
 A `{ fixture }` workspace is not restored: a script inside the fixture is the same for both arms,
 but an agent trial can rewrite its copy before grading, so grade agent trials with a check

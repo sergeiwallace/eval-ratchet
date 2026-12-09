@@ -264,8 +264,10 @@ class GraderResult(Strict):
     # The protected files the engine restored in the clone from the pinned commit before this
     # grader read it (contract section 4.1); empty when it does not read the clone.
     restored_paths: list[RestoredPath] = Field(default_factory=list)
-    # Paths a `command` grader's argv names that exist at the pinned commit but are not under
-    # `[integrity] protected_paths`, so the trial could have rewritten them before grading.
+    # A best-effort hint drawn from a `command` grader's argv words only: paths they name that
+    # exist at the pinned commit but no `[integrity] protected_paths` entry covers, so the trial
+    # could have rewritten them. A file a script sources or imports never shows here;
+    # `protected_paths` is the author's declared dependency closure and must list it.
     unprotected_paths: list[str] = Field(default_factory=list)
 
 
