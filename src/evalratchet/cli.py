@@ -214,6 +214,21 @@ def verify(
     _execute(as_json, lambda: commands.verify(_load(config), run_id, rerun))
 
 
+@app.command()
+def trace(
+    run_id: Annotated[str, typer.Argument(help="The run id.")],
+    case: Annotated[str, typer.Option("--case", help="The case id.")],
+    trial: Annotated[int, typer.Option("--trial", help="The trial number.")] = 1,
+    allow: Annotated[
+        list[str] | None, typer.Option("--allow", help="Another field path to keep as a value.")
+    ] = None,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """A trial's transcript, redacted for loop-4 analysis (needs the traces extra)."""
+    _execute(as_json, lambda: commands.trace(_load(config), run_id, case, trial, allow))
+
+
 fix_app = typer.Typer(
     no_args_is_help=True, help="Loop-4 fix controls: brief, diff check, verdicts."
 )

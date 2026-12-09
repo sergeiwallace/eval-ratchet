@@ -24,6 +24,7 @@ from evalratchet.records import (
     sha256_text,
 )
 
+TRANSCRIPT = "transcript.jsonl"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
@@ -74,6 +75,11 @@ class Store:
         path = self.run_dir(run_id) / "artifacts" / _safe(case_id, "case id") / str(trial)
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    def transcript_path(self, run_id: str, case_id: str, trial: int) -> Path:
+        """Where a runner left a trial's transcript (not created here)."""
+        art = self.run_dir(run_id) / "artifacts" / _safe(case_id, "case id") / str(trial)
+        return art / TRANSCRIPT
 
     def ledger_path(self, round_id: str) -> Path:
         return self.root / "ledgers" / f"{_safe(round_id, 'round id')}.json"

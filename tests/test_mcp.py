@@ -18,7 +18,7 @@ needs_mcp = pytest.mark.skipif(
 )
 CASE = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
 PLUGIN_MCP = Path(__file__).resolve().parents[1] / "plugins" / "claude-code" / ".mcp.json"
-TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "verify",
+TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "verify", "read_trace",
          "fix_brief", "check_fix_diff", "record_fix_verdict", "fix_gate",
          "check_agent_reach"}  # fmt: skip
 

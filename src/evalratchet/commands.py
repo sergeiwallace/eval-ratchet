@@ -196,6 +196,23 @@ def fix_gate(cfg: Config, base: str, head: str, author_id: str, author_family: s
     return data, f"{data['decision']}: {data['reason']}", code
 
 
+def trace(
+    cfg: Config, run_id: str, case_id: str, trial: int, allow: list[str] | None = None
+) -> Outcome:
+    """A trial's transcript, redacted: allowlisted fields, hashes, and no span a scanner hit."""
+    from evalratchet.store import Store
+    from evalratchet.traces import read_trace
+
+    path = Store(cfg.records_path).transcript_path(run_id, case_id, trial)
+    data = read_trace(path, allow or ())
+    payload = {"run_id": run_id, "case_id": case_id, "trial": trial, **data}
+    text = (
+        f"{run_id} {case_id} #{trial}: {data['kept']} span(s) kept, {data['dropped']} dropped, "
+        f"{data['quarantined']} quarantined"
+    )
+    return payload, text, EXIT_OK
+
+
 def fix_reach(cfg: Config, prefix: list[str]) -> Outcome:
     """Exit 0 when an agent launched under prefix reaches no sealed case or protected path."""
     from evalratchet.integrity import check_fix_agent_reach

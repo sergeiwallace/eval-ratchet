@@ -100,6 +100,18 @@ def build_server(config: Path | None = None) -> MCPServer:
     def verify(run_id: str) -> CallToolResult:
         return _result(lambda: commands.verify(load(), run_id))
 
+    @server.tool(
+        description=(
+            "A trial's transcript redacted for analysis: allowlisted fields as values, every "
+            "other value as a sha256 hash, and no span a secret scanner flagged. allow adds "
+            "field paths such as message.content[].text."
+        )
+    )
+    def read_trace(
+        run_id: str, case_id: str, trial: int = 1, allow: list[str] | None = None
+    ) -> CallToolResult:
+        return _result(lambda: commands.trace(load(), run_id, case_id, trial, allow))
+
     @server.tool(description="The loop-4 fix brief header, with the deterrence sentence verbatim.")
     def fix_brief() -> CallToolResult:
         return _result(commands.fix_brief)

@@ -31,6 +31,9 @@ otel = [
   "opentelemetry-exporter-otlp-proto-http>=1.25",
 ]
 inspect = ["inspect-ai>=0.3.296"]
+traces = [
+    "detect-secrets>=1.5",
+]
 
 [project.urls]
 Homepage = "https://github.com/sergeiwallace/evalratchet"
