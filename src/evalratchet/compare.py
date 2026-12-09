@@ -9,8 +9,11 @@ not it is refused.
 
 A case that passed every baseline trial and not every candidate trial is a suspected regression,
 and the reverse a suspected improvement. A case whose pass count moved otherwise is changed, not
-decisive, and stays out of the verdict. A suspected regression holds the verdict until a refusal
-or a written verdict replaces it.
+decisive, and stays out of the verdict. A suspected regression returns hold-for-confirmation
+until a fresh run of both arms at `compare.confirm_trials` (launched by `compare --confirm`, the
+arms alternating trial by trial) confirms or clears it: confirmed when the candidate's one-sided
+Clopper-Pearson lower bound on failure rate exceeds the baseline's upper bound, an improvement
+symmetrically. A confirmed regression returns revert.
 """
 
 from __future__ import annotations
@@ -21,10 +24,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from evalratchet.bounds import failure_rate_lower_bound, failure_rate_upper_bound
 from evalratchet.config import Config
-from evalratchet.engine import key_differences, normalized_key
+from evalratchet.engine import execute_runs, key_differences, normalized_key, prepare_run
 from evalratchet.errors import EvalratchetError, KeyMismatch, Refusal
 from evalratchet.records import (
+    ArmCounts,
     CaseCounts,
     Comparison,
     ComparisonRefusal,
@@ -240,11 +245,157 @@ def classify(base: Arm, cand: Arm) -> dict[str, list[CaseCounts]]:
     return lists
 
 
-def decide(lists: dict[str, list[CaseCounts]]) -> tuple[str, bool]:
-    """(verdict, promotable) from the lists."""
-    if any(c.status == "suspected" for c in lists["regressions"]):
+def regression_confirmed(
+    base_failures: int, base_k: int, cand_failures: int, cand_k: int, confidence: float
+) -> bool:
+    """The candidate's lower bound on failure rate exceeds the baseline's upper bound."""
+    return failure_rate_lower_bound(cand_failures, cand_k, confidence) > failure_rate_upper_bound(
+        base_failures, base_k, confidence
+    )
+
+
+def improvement_confirmed(
+    base_failures: int, base_k: int, cand_failures: int, cand_k: int, confidence: float
+) -> bool:
+    """The candidate's upper bound on failure rate is below the baseline's lower bound."""
+    return failure_rate_upper_bound(cand_failures, cand_k, confidence) < failure_rate_lower_bound(
+        base_failures, base_k, confidence
+    )
+
+
+def apply_confirmation(
+    lists: dict[str, list[CaseCounts]], base: Arm, cand: Arm, confidence: float
+) -> None:
+    """Confirm or clear each suspected case from the fresh run of both arms.
+
+    A case the confirmation run does not confirm moves to changed, not decisive, with its
+    confirmation counts attached, so it never reaches the verdict.
+    """
+    rules = {"regressions": regression_confirmed, "improvements": improvement_confirmed}
+    for name, rule in rules.items():
+        kept: list[CaseCounts] = []
+        for entry in lists[name]:
+            c = entry.case_id
+            conf = ArmCounts(
+                baseline_passes=base.passes(c),
+                baseline_trials=base.trials(c),
+                candidate_passes=cand.passes(c),
+                candidate_trials=cand.trials(c),
+            )
+            confirmed = rule(
+                conf.baseline_trials - conf.baseline_passes,
+                conf.baseline_trials,
+                conf.candidate_trials - conf.candidate_passes,
+                conf.candidate_trials,
+                confidence,
+            )
+            status = "confirmed" if confirmed else "not-confirmed"
+            moved = entry.model_copy(update={"status": status, "confirmation": conf})
+            (kept if confirmed else lists["changed_not_decisive"]).append(moved)
+        lists[name] = kept
+    lists["changed_not_decisive"].sort(key=lambda e: e.case_id)
+
+
+def suspected(lists: dict[str, list[CaseCounts]]) -> list[str]:
+    return sorted(
+        c.case_id
+        for name in ("regressions", "improvements")
+        for c in lists[name]
+        if c.status == "suspected"
+    )
+
+
+def decide(lists: dict[str, list[CaseCounts]], split: str) -> tuple[str, bool]:
+    """(verdict, promotable) from the lists.
+
+    A suspected regression holds the verdict; a confirmed one reverts. A keep is promotable.
+    """
+    regressions = lists["regressions"]
+    if any(c.status == "suspected" for c in regressions):
         return "hold-for-confirmation", False
+    if any(c.status == "confirmed" for c in regressions):
+        return "revert", False
     return "keep", True
+
+
+def _latest_complete(runs: list[SuiteRun], arm: str) -> SuiteRun | None:
+    found = [r for r in runs if r.arm == arm and r.state == "complete"]
+    return max(found, key=_recency) if found else None
+
+
+def existing_confirmation(
+    store: Store, cid: str, base: Arm, cand: Arm, cases: list[str]
+) -> tuple[Arm, Arm] | None:
+    """The latest complete confirmation pair launched for this comparison, checked.
+
+    Each arm must reproduce its original's key for every case it ran, and the pair must cover
+    every suspected case; otherwise there is no confirmation yet.
+    """
+    runs = []
+    for run_id in store.run_ids():
+        try:
+            run = store.read_suite_run(run_id)
+        except EvalratchetError:
+            continue
+        if run.purpose == "confirmation" and run.comparison_id == cid:
+            runs.append(run)
+    b_run, c_run = _latest_complete(runs, "baseline"), _latest_complete(runs, "candidate")
+    if b_run is None or c_run is None:
+        return None
+    pair = (
+        load_arm(store, b_run.run_id, "baseline confirmation"),
+        load_arm(store, c_run.run_id, "candidate confirmation"),
+    )
+    for conf, original in zip(pair, (base, cand), strict=True):
+        if not set(cases) <= set(conf.keys):
+            return None
+        for case_id, key in conf.keys.items():
+            diff = key_differences(original.keys.get(case_id, {}), key)
+            if diff:
+                raise KeyMismatch(
+                    f"confirmation run {conf.run.run_id} does not reproduce its arm: case "
+                    f"{case_id} differs in {', '.join(diff)}",
+                    details={"differences": [f"{case_id}: {f}" for f in diff]},
+                )
+    return pair
+
+
+def launch_confirmation(
+    cfg: Config, cid: str, base: Arm, cand: Arm, cases: list[str]
+) -> tuple[Arm, Arm]:
+    """Run both arms afresh over the suspected cases, alternately, at `compare.confirm_trials`.
+
+    Each arm is rebuilt from its recorded commit and artifact digest; a case whose key the
+    current config would not reproduce refuses the launch before any trial starts.
+    """
+    preps = []
+    for arm, name, dimension in (
+        (base, "baseline", None),
+        (cand, "candidate", cand.run.candidate_dimension),
+    ):
+        first = arm.keys[cases[0]]
+        preps.append(
+            prepare_run(
+                cfg,
+                arm.run.suite,
+                name,
+                dimension,
+                cfg.compare.confirm_trials,
+                cases,
+                first["artifact_digest"],
+                first["harness_commit"],
+                purpose="confirmation",
+                comparison_id=cid,
+                full_case_set=True,
+                expect_keys={c: arm.keys[c] for c in cases},
+            )
+        )
+    b_run, c_run = execute_runs(preps)
+    store = Store(cfg.records_path)
+    return (
+        load_arm(store, b_run.run_id, "baseline confirmation"),
+        load_arm(store, c_run.run_id, "candidate confirmation"),
+    )
 
 
 def _carry_review(store: Store, cid: str) -> dict[str, Any]:
@@ -322,30 +473,66 @@ def compare_runs(
         cand = load_arm(store, candidate_run_id, "candidate")
         base = select_baseline(store, cand, baseline_run_id)
         chosen = base.run.run_id
-        problems, key_diff = differences(base, cand)
-        if problems:
-            raise KeyMismatch(
-                "the runs are not comparable: " + "; ".join(problems),
-                details={"differences": problems},
-            )
-        cid = comparison_id(chosen, cand.run.run_id)
-        lists = classify(base, cand)
-        verdict, promotable = decide(lists)
-        cmp = Comparison(
-            comparison_id=cid,
-            baseline_run_id=chosen,
-            candidate_run_id=cand.run.run_id,
-            candidate_dimension=cand.run.candidate_dimension or "",
-            key_diff=key_diff,
-            split=cand.run.split,
-            verdict=verdict,
-            promotable=promotable,
-            compared_at=datetime.now(UTC),
-            **lists,
-            **_carry_review(store, cid),
-        )
+        cmp, pending = _assess(cfg, store, base, cand, launched=None)
+    except EvalratchetError as exc:
+        record_refusal(store, chosen, candidate_run_id, exc)
+        raise
+    _write_verdict(store, cmp, cand.run)
+    if not (confirm and pending):
+        return cmp
+    cid = cmp.comparison_id or ""
+    try:
+        launched = launch_confirmation(cfg, cid, base, cand, pending)
+    except EvalratchetError as exc:
+        held = cmp.model_copy(update={"refusals": [*cmp.refusals, f"confirmation run: {exc}"]})
+        store.write_json(store.comparison_path(cid), held)
+        raise Refusal(
+            f"{cid}: the confirmation run was refused, so the verdict stays {cmp.verdict}: {exc}",
+            details={"comparison_id": cid, "verdict": cmp.verdict},
+        ) from exc
+    try:
+        cmp, _ = _assess(cfg, store, base, cand, launched=launched)
     except EvalratchetError as exc:
         record_refusal(store, chosen, candidate_run_id, exc)
         raise
     _write_verdict(store, cmp, cand.run)
     return cmp
+
+
+def _assess(
+    cfg: Config, store: Store, base: Arm, cand: Arm, launched: tuple[Arm, Arm] | None
+) -> tuple[Comparison, list[str]]:
+    """Build the comparison from the two runs and any confirmation of them.
+
+    Returns it with the cases still awaiting a confirmation run.
+    """
+    problems, key_diff = differences(base, cand)
+    if problems:
+        raise KeyMismatch(
+            "the runs are not comparable: " + "; ".join(problems),
+            details={"differences": problems},
+        )
+    cid = comparison_id(base.run.run_id, cand.run.run_id)
+    lists = classify(base, cand)
+    pending = suspected(lists)
+    confirmation = launched
+    if confirmation is None and pending:
+        confirmation = existing_confirmation(store, cid, base, cand, pending)
+    if confirmation is not None and pending:
+        apply_confirmation(lists, *confirmation, cfg.compare.confidence)
+    verdict, promotable = decide(lists, cand.run.split)
+    cmp = Comparison(
+        comparison_id=cid,
+        baseline_run_id=base.run.run_id,
+        candidate_run_id=cand.run.run_id,
+        candidate_dimension=cand.run.candidate_dimension or "",
+        key_diff=key_diff,
+        split=cand.run.split,
+        verdict=verdict,
+        promotable=promotable,
+        confirmation_run_ids=[a.run.run_id for a in confirmation] if confirmation else [],
+        compared_at=datetime.now(UTC),
+        **lists,
+        **_carry_review(store, cid),
+    )
+    return cmp, suspected(lists)
