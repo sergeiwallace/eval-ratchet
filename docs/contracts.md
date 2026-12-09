@@ -420,7 +420,9 @@ promotability), `detail` (short string, no transcript content), and for judges `
 `judge_family`, `pair_id`, `presentation_order` (1 or 2 on an ordered observation, null on the
 result that counts), `same_family` (true when the judge's family is the case author's by the
 family table of section 11, or either is unknown) and
-`item_sha256` (the digest a label names the judged item by).
+`item_sha256` (the digest a label names the judged item by), and `restored_paths` and
+`unprotected_paths` (section 4.1). `schema_version` stays 1: both lists default to empty, so a
+record written before them still loads and verifies.
 
 The `llm` grader is the engine's model judge (section 13.2). Its plugin entry point validates the
 spec; called outside the engine, which budgets its calls, it returns an advisory indeterminate.
@@ -444,13 +446,43 @@ the baseline before the first round, as a bootstrap commit of its own, and list 
 script grades 0 of N, and its first comparison then measures adding the script rather than the
 change under test.
 
-Known gap in this release: the grader runs the script's copy inside the trial's clone, and the
-trial can write that clone. `[integrity] protected_paths` stops a fix diff from changing the
-script, but it does not stop a trial from rewriting its own copy before grading. A `command`
-runner trial runs only the case's own argv, so its grade stands. An agent trial can reach the
-clone, so until the engine grades from a trusted copy, a suite that grades agent trials with a
-script from the repository under test should treat a pass as advisory, or use a `{ fixture }`
-workspace.
+The trial can write its clone, so the engine grades from a trusted copy. After the trial and
+every process it started have exited (each runner launches the trial through the sandbox, whose
+PID namespace ends with it), and before any grader that reads the clone runs, the engine
+restores every `[integrity] protected_paths` entry inside the config's repository (as written
+and as resolved) in that clone from the run's sealed template at the arm's pinned commit, never
+from the trial's own `.git`:
+
+- Each path is reached one real directory at a time from the clone root, never through a link.
+  A protected path, or a parent directory of it, that the trial replaced with a symlink, an
+  entry of another type or a hard link is removed without being followed and written fresh, so
+  no write lands outside the clone or in a file linked to it.
+- A deleted protected file is recreated. A protected directory ends with exactly the pinned
+  commit's files: rewritten ones are restored and added ones removed, permissions included.
+- A path absent at the pinned commit, or under `seal.exclude_paths`, is left absent.
+- Every written file is read back and its sha256 checked against the pinned blob, whose git
+  object id is checked too.
+
+Each result of a grader that reads the clone lists what was restored in `restored_paths`
+(`{path, sha256}`, a link recorded by its target), so `verify --rerun` re-derives the same
+digests from the same commit. A grader declares `reads_clone = False` when it does not read the
+clone (`exit_code` does); a plugin that does not say is taken to read it. A case whose graders
+do not read the clone, and every `{ fixture }` workspace, is graded with no restore.
+
+A gone template, a path absent at the commit that a `command` grader's argv names under a
+protected path, a pinned entry that is neither a file nor a link (a submodule), or a write that
+cannot be done safely refuses the trial (exit 2, the reason naming the path, no RoundRecord
+written), and no grader runs.
+
+A `command` grader's argv word that names a file at the pinned commit not under any protected
+path (a relative word that is not an option and does not climb out with `..`) is recorded in that
+result's `unprotected_paths` and does not refuse the trial: argv words cannot be told from paths
+reliably, and a suite may grade with repository code the change under test is meant to edit.
+Read a pass with an entry there as one the trial could have reached.
+
+A `{ fixture }` workspace is not restored: a script inside the fixture is the same for both arms,
+but an agent trial can rewrite its copy before grading, so grade agent trials with a check
+script kept in a `@self` workspace's protected paths.
 
 ## 5. Records
 
@@ -884,6 +916,9 @@ signing key), the `evalratchet` package or a runner plugin's package; it may rea
 [integrity]
 protected_paths = ["anchors"]          # optional; anything else a fix or a trial must not change
 ```
+
+A trial can still write the copy of these paths inside its own clone, so the engine restores them
+there from the pinned commit before grading (section 4.1).
 
 ### 11.2 The pre-trial reach check
 
