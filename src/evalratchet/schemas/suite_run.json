@@ -25,6 +25,18 @@
       "title": "Case Set Sha256",
       "type": "string"
     },
+    "comparison_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Comparison Id"
+    },
     "cost_per_solved_case_usd": {
       "anyOf": [
         {
@@ -84,6 +96,16 @@
       ],
       "default": null,
       "title": "Plugin Arm"
+    },
+    "purpose": {
+      "default": "round",
+      "enum": [
+        "round",
+        "confirmation",
+        "ablation"
+      ],
+      "title": "Purpose",
+      "type": "string"
     },
     "run_id": {
       "title": "Run Id",

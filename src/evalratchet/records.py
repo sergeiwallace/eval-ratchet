@@ -178,6 +178,10 @@ class SuiteRun(Record):
     solved_cases: int = Field(default=0, ge=0)
     cost_per_solved_case_usd: float | None = Field(default=None, ge=0)
     wall_seconds_per_solved_case: float | None = Field(default=None, ge=0)
+    # Why the run exists: a round a consumer started, or a run `compare` launched for a
+    # comparison (its fresh confirmation of both arms, or one clause's ablation).
+    purpose: Literal["round", "confirmation", "ablation"] = "round"
+    comparison_id: str | None = None
 
 
 # RoundRecord ----------------------------------------------------------------------------------
