@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A run fetches each pinned commit once into a sealed template and gives every trial its own
+  verified copy of it, instead of a fresh sealed clone per trial. Each copy is checked again
+  before its trial starts and deleted after it; the templates are deleted when the run ends, on
+  error too, and every trial's reach check refuses a mount that exposes one. Admission's trials
+  share one template the same way.
+
 ## 0.2.0 (2026-12-09)
 
 Breaking changes, before 1.0:

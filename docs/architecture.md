@@ -52,6 +52,42 @@ flowchart LR
 9. `report --compare` (`evalratchet.report`) renders the advisory markdown for a pull request
    from records only, and `rounds` counts the useful rounds that a nightly job waits on.
 
+## Performance
+
+Sealing dominates a deterministic suite: a guard case's own command runs in under half a second,
+while sealing a large repository costs tens of seconds. A run therefore seals each (source,
+commit) once into a template (`evalratchet.seal.SealStore`). Each trial gets a copy of the
+template's `.git` (one pack and a few small files), and git writes the work tree from the copied
+index with parallel checkout; the copy is checked again before the trial starts.
+
+The route was picked by timing the options alternately on one 34,155-file checkout (a 195 MB
+pack and about 400 MB of work tree) on a 16-core host loaded throughout (load 47 to 83,
+machine-contention verdict LOOK or HOLD):
+
+| Per-trial preparation | Round 1 | Round 2 |
+|---|---|---|
+| Fresh sealed clone (fetch, checkout, purge, verify) | 83.9 s | 31.9 s |
+| `cp -a` of the whole template | 137.5 s | 62.1 s |
+| Copy `.git`, then `git checkout-index` | 4.3 s | 8.8 s |
+
+Parallel checkout (`checkout.workers=0`) then cut the checkout step from 7.9, 5.5 and 11.4 s to
+3.2, 2.5 and 5.1 s in three alternating pairs. A `git clone --local` of the template is not an
+option: the template is shallow, so git ignores `--local` and the purged objects break the
+transfer.
+
+A ten-case `command` suite over that repository, one trial per case, all ten on one commit:
+
+| Run | Host verdict (load) | Wall | First trial's preparation | Median later trial's |
+|---|---|---|---|---|
+| Fresh clone per trial | LOOK (52 to 55) | 562.7 s | 58.4 s | 57.1 s |
+| Template and copies | LOOK (47 to 50) | 169.2 s | 51.9 s | 12.0 s |
+| Template and copies, parallel checkout | HOLD (63 to 69) | 293.9 s | 121.3 s | 20.4 s |
+
+Preparation here is the time between one trial's command ending and the next one's starting, so
+it also holds the admission command (0.4 to 9 s on that host) and grading; each case's own
+command took 0.23 to 0.26 s at the median. The first trial pays for the template, every later
+one only for its copy.
+
 ## What is adopted and what is built
 
 | Part | Adopted | Built here, and why |
