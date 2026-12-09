@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import ValidationError
 
 
@@ -17,6 +19,10 @@ def describe(prefix: str, exc: ValidationError) -> str:
 
 class EvalratchetError(Exception):
     exit_code = 1
+
+    def __init__(self, message: str = "", details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.details = details  # extra fields for the `--json` error payload
 
 
 class Refusal(EvalratchetError):

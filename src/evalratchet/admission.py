@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import re
 import secrets
-import tempfile
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -169,6 +168,33 @@ def _expected_failure(solution_dir: Path, required: bool) -> str | None:
     return data["expected_failure"]
 
 
+def trial_evidence(label: str, out: Any) -> dict[str, Any]:
+    """What one admission trial did, kept so a refused case can be diagnosed without a rerun."""
+    result = out.result
+    return {
+        "label": label,
+        "outcome": out.outcome,
+        "exit_state": result.exit_state if result else None,
+        "exit_code": result.exit_code if result else None,
+        "detail": out.detail or None,
+        "graders": [
+            g.model_dump(include={"type", "passed", "blocking", "detail"})
+            for g in out.grader_results
+        ],  # fmt: skip
+        "stdout_path": str(result.stdout_path) if result and result.stdout_path else None,
+        "stderr_path": str(result.stderr_path) if result and result.stderr_path else None,
+    }
+
+
+def evidence_line(e: dict[str, Any]) -> str:
+    failed = [g["type"] for g in e["graders"] if g["blocking"] and g["passed"] is not True]
+    return (
+        f"{e['label']}: {e['outcome']} (exit {e['exit_code']}; failed: {failed or 'none'}"
+        + (f"; {e['detail']}" if e["detail"] else "")
+        + f") stdout={e['stdout_path']} stderr={e['stderr_path']}"
+    )
+
+
 def _failed_types(outcome: Any) -> list[str]:
     return [g.type for g in outcome.grader_results if g.blocking and g.passed is not True]
 
@@ -251,67 +277,64 @@ def admit(cfg: Config, case_dir: Path, review: TaskValidityReview | None) -> Val
         review = case.record.validation.task_validity_review
     runner = build_runner(cfg, case.runner)
     harness_commit = resolve_harness_commit(cfg, None)
+    store = Store(cfg.records_dir())
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    round_id = f"admit-{case.case_id}-{stamp}-{secrets.token_hex(4)}"
     ledger = None
     if runner.identity().spends:
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        round_id = f"admit-{case.case_id}-{stamp}-{secrets.token_hex(4)}"
-        ledger = Ledger(Store(cfg.records_dir()).ledger_path(round_id), cfg.budget, round_id)
+        ledger = Ledger(store.ledger_path(round_id), cfg.budget, round_id)
     reasons: list[str] = []
+    evidence: list[dict[str, Any]] = []
 
-    with tempfile.TemporaryDirectory(prefix="evalratchet-admit-") as tmp:
+    def details() -> dict[str, Any]:
+        return {"admission_id": round_id, "trials": evidence}
 
-        def trial(label: str, overlay: Path | None) -> Any:
-            artifacts = Path(tmp) / label
-            artifacts.mkdir(parents=True)
-            spec = TrialSpec(f"admit-{case.case_id}", case.case_id, 1, 0, 0)
-            out = execute_trial(
-                cfg, case, runner, spec, artifacts, harness_commit, overlay, ledger=ledger
-            )
-            if out.stop is not None:
-                raise out.stop
-            return out
-
-        ref = trial("reference", reference)
-        reference_passes = ref.outcome == "pass"
-        if not reference_passes:
-            reasons.append(f"reference solution did not pass ({ref.outcome}: {_failed_types(ref)})")
-
-        null_dir = case_dir / NULL_DIR
-        null_expected = _expected_failure(null_dir, required=False) if null_dir.is_dir() else None
-        null = trial("null", null_dir if null_dir.is_dir() else None)
-        null_failed = _failed_types(null)
-        null_fails = null.outcome == "fail" and (
-            null_expected is None or null_expected in null_failed
+    def trial(label: str, overlay: Path | None) -> Any:
+        artifacts = store.admission_dir(round_id) / label
+        artifacts.mkdir(parents=True)
+        spec = TrialSpec(f"admit-{case.case_id}", case.case_id, 1, 0, 0)
+        out = execute_trial(
+            cfg, case, runner, spec, artifacts, harness_commit, overlay, ledger=ledger
         )
-        if not null_fails:
-            reasons.append(
-                f"null solution did not fail as intended ({null.outcome}: {null_failed})"
-            )
+        evidence.append(trial_evidence(label, out))
+        if out.stop is not None:
+            out.stop.details = details()
+            raise out.stop
+        return out
 
-        adversarial: list[AdversarialResult] = []
-        adv_root = case_dir / ADVERSARIAL_DIR
-        for adv_dir in (
-            sorted(p for p in adv_root.iterdir() if p.is_dir()) if adv_root.is_dir() else []
-        ):
-            expected = _expected_failure(adv_dir, required=True) or ""
-            res = trial(f"adversarial-{adv_dir.name}", adv_dir)
-            failed = _failed_types(res)
-            observed = ",".join(failed) if res.outcome == "fail" else None
-            adversarial.append(
-                AdversarialResult(
-                    id=adv_dir.name, expected_failure=expected, observed_failure=observed
-                )
-            )
-            if res.outcome != "fail":
-                reasons.append(f"adversarial {adv_dir.name!r} did not fail ({res.outcome})")
-            elif expected not in failed:
-                reasons.append(
-                    f"adversarial {adv_dir.name!r} failed for {failed}, not {expected!r}"
-                )
+    ref = trial("reference", reference)
+    reference_passes = ref.outcome == "pass"
+    if not reference_passes:
+        reasons.append(f"reference solution did not pass ({ref.outcome}: {_failed_types(ref)})")
+
+    null_dir = case_dir / NULL_DIR
+    null_expected = _expected_failure(null_dir, required=False) if null_dir.is_dir() else None
+    null = trial("null", null_dir if null_dir.is_dir() else None)
+    null_failed = _failed_types(null)
+    null_fails = null.outcome == "fail" and (null_expected is None or null_expected in null_failed)
+    if not null_fails:
+        reasons.append(f"null solution did not fail as intended ({null.outcome}: {null_failed})")
+
+    adversarial: list[AdversarialResult] = []
+    adv_root = case_dir / ADVERSARIAL_DIR
+    for adv_dir in sorted(p for p in adv_root.iterdir() if p.is_dir()) if adv_root.is_dir() else []:
+        expected = _expected_failure(adv_dir, required=True) or ""
+        res = trial(f"adversarial-{adv_dir.name}", adv_dir)
+        failed = _failed_types(res)
+        observed = ",".join(failed) if res.outcome == "fail" else None
+        adversarial.append(
+            AdversarialResult(id=adv_dir.name, expected_failure=expected, observed_failure=observed)
+        )
+        if res.outcome != "fail":
+            reasons.append(f"adversarial {adv_dir.name!r} did not fail ({res.outcome})")
+        elif expected not in failed:
+            reasons.append(f"adversarial {adv_dir.name!r} failed for {failed}, not {expected!r}")
 
     reasons += review_problems(case.record.author.kind, case.record.author.family, review)
     if reasons:
-        raise AdmissionRefused(f"case {case.case_id} not admitted: " + "; ".join(reasons))
+        lines = [f"case {case.case_id} not admitted: " + "; ".join(reasons)]
+        lines += [evidence_line(e) for e in evidence]
+        raise AdmissionRefused("\n  ".join(lines), details=details())
     validation = Validation(
         reference_passes=True,
         null_fails=True,

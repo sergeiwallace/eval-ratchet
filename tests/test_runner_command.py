@@ -137,3 +137,30 @@ def test_given_a_workspace_when_run_directly_then_only_the_workspace_and_artifac
     assert (clone / "made.txt").read_text() == "hi\n"
     assert sorted(p.name for p in art.iterdir()) == ["stderr.txt", "stdout.txt"]
     assert res.started_at <= res.ended_at <= datetime.now(UTC)
+
+
+def test_given_a_required_executable_missing_from_path_when_run_then_the_round_is_a_host_refusal(
+    tmp_path: Path,
+) -> None:
+    body = (
+        'prompt = "x"\n[command]\nargv = ["bash", "-c", "exit 0"]\n'
+        'requires = ["bash", "no-such-tool-4f1c"]\n' + EXIT0
+    )
+    cfg = write_config(tmp_path / "p", tmp_path / "rec")
+    write_case(tmp_path / "p", "c1", body)
+    result = cli("run", "--suite", "s", "--config", str(cfg))
+    assert result.exit_code == 2
+    assert "missing from PATH: no-such-tool-4f1c" in result.stderr
+    (run_dir,) = (tmp_path / "rec" / "runs").iterdir()
+    store = Store(tmp_path / "rec")
+    assert store.read_suite_run(run_dir.name).state == "invalid"
+    assert store.read_records(run_dir.name) == []
+
+
+def test_given_every_required_executable_on_path_when_run_then_the_trial_runs(
+    tmp_path: Path,
+) -> None:
+    body = 'prompt = "x"\n[command]\nargv = ["bash", "-c", "exit 0"]\nrequires = ["bash"]\n' + EXIT0
+    result, records, _ = run_case(tmp_path, body)
+    assert result.exit_code == 0, result.stderr
+    assert [r.outcome for r in records] == ["pass"]

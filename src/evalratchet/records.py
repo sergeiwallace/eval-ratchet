@@ -85,6 +85,7 @@ class CommandSpec(Strict):
     stdin_file: str | None = None
     cwd: str | None = None
     env: list[str] = Field(default_factory=list)
+    requires: list[str] = Field(default_factory=list)  # executables the trial's PATH must hold
 
 
 PAID_PLUGIN_GRADERS = ("llm", "baseline")
@@ -103,6 +104,14 @@ class PluginSpec(Strict):
         if paid:
             raise ValueError(f"paid plugin graders {paid} are not budgeted by the ledger")
         return graders
+
+
+class InspectSpec(Strict):
+    """An `inspect` case: the Inspect AI task to run and the one sample it is scored on."""
+
+    task: str = Field(min_length=1)  # "<file>.py[@name]" beside case.toml, or a registry name
+    task_args: dict[str, Any] = Field(default_factory=dict)
+    sample_id: str | int | None = None
 
 
 class AdversarialResult(Strict):
@@ -144,6 +153,7 @@ class EvalCase(Record):
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
     plugin: PluginSpec | None = None
+    inspect: InspectSpec | None = None
     vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 

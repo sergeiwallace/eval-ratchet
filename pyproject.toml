@@ -24,11 +24,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.2"]
+mcp = ["mcp>=2.3,<3"]
 otel = [
   "opentelemetry-sdk>=1.25",
   "opentelemetry-exporter-otlp-proto-http>=1.25",
 ]
+inspect = ["inspect-ai>=0.3.296"]
 
 [project.urls]
 Homepage = "https://github.com/sergeiwallace/evalratchet"
@@ -41,6 +42,7 @@ evalratchet = "evalratchet.cli:main"
 command = "evalratchet.runners.command:CommandRunner"
 claude-cli = "evalratchet.runners.claude_cli:ClaudeCliRunner"
 claude-plugin = "evalratchet.runners.claude_plugin:ClaudePluginRunner"
+inspect = "evalratchet.runners.inspect_task:InspectRunner"
 
 [project.entry-points."evalratchet.graders"]
 exit_code = "evalratchet.graders.deterministic:ExitCodeGrader"

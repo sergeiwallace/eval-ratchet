@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tomllib
 from pathlib import Path
 
@@ -205,3 +206,23 @@ def test_given_the_shipped_example_suite_when_readmitted_then_every_case_still_v
     for case_dir in sorted((project / "evals" / "example").iterdir()):
         result = admit(cfg, case_dir)
         assert result.exit_code == 0, (case_dir.name, result.stderr)
+
+
+def test_given_a_refused_case_when_admitted_then_every_trial_result_is_kept_in_the_output(
+    tmp_path: Path,
+) -> None:
+    broken = {"reference/solve.sh": 'printf "nope\\n"; echo REF-ERR >&2; exit 3\n'}
+    cfg, case_dir = make_case(tmp_path, {**broken, **NULL_EXIT_0, **ADV_EXIT_1})
+    result = admit(cfg, case_dir, *HUMAN, "--json")
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert "reference solution did not pass" in payload["error"]
+    trials = {t["label"]: t for t in payload["trials"]}
+    assert set(trials) == {"reference", "null", "adversarial-exit-1"}
+    ref = trials["reference"]
+    assert (ref["outcome"], ref["exit_state"], ref["exit_code"]) == ("fail", "completed", 3)
+    assert {g["type"]: g["passed"] for g in ref["graders"]} == {"exit_code": False, "regex": False}
+    assert Path(ref["stderr_path"]).read_text() == "REF-ERR\n"
+    assert Path(ref["stdout_path"]).read_text() == "nope\n"
+    assert trials["null"]["exit_code"] == 0
+    assert "reference: fail" in result.stderr and ref["stderr_path"] in result.stderr

@@ -18,3 +18,14 @@
   and the case `[plugin]` table (additive). `TrialResult.cost_usd` may be null and carries
   `refusal`; `RunnerIdentity` gains `call_max_input_tokens`, `call_max_output_tokens`,
   `overshoot_calls` and `plugin_arm` (additive).
+- `evalratchet mcp` (extra `mcp`, MCP Python SDK 2.x): the tools `list_suites`, `validate`,
+  `run_suite`, `report`, `compare` (not implemented) and `verify`, each returning the CLI's
+  `--json` payload; the CLI and the tools share `evalratchet.commands` (additive).
+- OTLP/HTTP span export when `[telemetry] otlp_endpoint` is set (extra `otel`): one
+  `telemetry.export_failed` warning on a failed export, and a configured endpoint without the
+  extra now refuses (exit 2) instead of warning (meaning change).
+- The `inspect` runner (extra `inspect`) and the case `[inspect]` table; `RunnerIdentity`
+  gains `batch_trials`, `TrialSpec` gains `trials`, and the engine reserves a batch runner's whole
+  launch before it starts (additive).
+- A Claude Code plugin in `plugins/claude-code/` with the `evalratchet` skill, the MCP server
+  registration and one plugin eval case.

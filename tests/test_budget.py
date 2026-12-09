@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 from datetime import UTC, datetime
@@ -66,10 +67,39 @@ class SpendingRunner:
         )
 
 
+class BatchSpendingRunner(SpendingRunner):
+    """A spending runner that launches every trial of a case at once, as Inspect epochs do."""
+
+    def __init__(self, settings: dict[str, Any]) -> None:
+        super().__init__(settings)
+        self.held: set[int] = set()
+
+    def identity(self) -> RunnerIdentity:
+        return dataclasses.replace(super().identity(), batch_trials=True)
+
+    def holds_result(self, trial: Any) -> bool:
+        return trial.trial in self.held
+
+    def run_trial(self, case: Any, workspace: Any, trial: Any) -> TrialResult:
+        if trial.trial not in self.held:
+            with Path(self.settings["launches"]).open("a") as fh:
+                fh.write("launch\n")
+            self.held = set(range(1, trial.trials + 1))
+        self.held.discard(trial.trial)
+        out = workspace.artifacts_dir / "stdout.txt"
+        out.write_text("ok\n")
+        now = datetime.now(UTC)
+        return TrialResult("completed", 0, out, None, None, now, now, cost_usd=0.1)
+
+
 @pytest.fixture
 def spender(monkeypatch: pytest.MonkeyPatch) -> None:
     installed = plugins.runners()
-    monkeypatch.setattr(plugins, "runners", lambda: {**installed, "spender": SpendingRunner})
+    monkeypatch.setattr(
+        plugins,
+        "runners",
+        lambda: {**installed, "spender": SpendingRunner, "batch-spender": BatchSpendingRunner},
+    )
 
 
 def setup(
@@ -314,3 +344,36 @@ def test_given_concurrent_writers_when_they_reserve_then_the_hard_limit_is_never
     final = _ledger(budget, path).read()
     assert len(final.entries) == 20
     assert Ledger.committed_usd(final) == pytest.approx(5.0)
+
+
+def test_given_a_batch_runner_when_its_launch_starts_then_every_trial_of_the_case_is_reserved_first(
+    tmp_path: Path, spender: None
+) -> None:
+    cfg, log = setup(tmp_path, f'hard_limit_usd = 2.0\nlimit_source = "{DECISION}"')
+    cfg.write_text(
+        cfg.read_text()
+        .replace('"spender"', '"batch-spender"')
+        .replace("[runners.spender]", "[runners.batch-spender]")
+    )
+    code, _ = run(cfg, trials=3)
+    assert code == 0
+    assert launches(log) == 1
+    (ledger,) = ledgers(tmp_path)
+    assert len(ledger.entries) == 3
+    assert all("--batch-" in e.call_or_trial_id for e in ledger.entries)
+    assert [e.state for e in ledger.entries] == ["settled"] * 3
+
+
+def test_given_headroom_for_fewer_than_all_trials_when_a_batch_would_launch_then_it_is_refused_before_launch(
+    tmp_path: Path, spender: None
+) -> None:
+    cfg, log = setup(tmp_path, f'hard_limit_usd = 1.2\nlimit_source = "{DECISION}"')
+    cfg.write_text(
+        cfg.read_text()
+        .replace('"spender"', '"batch-spender"')
+        .replace("[runners.spender]", "[runners.batch-spender]")
+    )
+    code, data = run(cfg, trials=3)
+    assert code == 2
+    assert "hard limit" in data["error"]
+    assert launches(log) == 0

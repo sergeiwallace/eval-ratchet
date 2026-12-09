@@ -10,7 +10,10 @@ Contract version: `1`.
 ## 1. Config: `evalratchet.toml`
 
 One TOML file at the consuming repository's root (or passed with `--config`). It is read at call
-time on every command, never cached across commands. Unknown keys are an error.
+time on every command, never cached across commands. Unknown keys are an error. Every path
+setting (`records_dir`, `cases_dir`, `seal.scratch_root`, the first word of `admission.command`,
+and the runners' `executable`, `credential_paths`, `ro_paths` and `model_cost_config`) expands a
+leading `~`, `$HOME` or `${HOME}`; no other variable is expanded.
 
 ```toml
 schema_version = 1
@@ -87,7 +90,8 @@ level = "info"
 
 [telemetry]
 enabled = true                         # spans are created; they go nowhere without an exporter
-otlp_endpoint = ""                     # empty = no export; set to send OTLP over HTTP
+otlp_endpoint = ""                     # empty = no export; set to send OTLP over HTTP (extra
+                                       # otel); a base URL gets the /v1/traces path
 ```
 
 ## 2. Case: `case.toml`
@@ -154,7 +158,13 @@ argv = ["bash", ".claude/hooks/some-guard.sh"]   # required when the table is pr
 stdin_file = "payload.json"            # optional; relative to the case directory, fed to stdin
 cwd = "."                              # optional; relative to the clone root (the default)
 env = ["SOME_NAME"]                    # optional; environment variable NAMES passed through
+requires = ["jq"]                      # optional; executables the trial's PATH must hold
 ```
+
+Before a trial starts the runner resolves each `requires` name on the trial's `PATH`. A missing
+one is a host refusal (`TrialResult.refusal` set, the round refused with exit 2), never a failing
+trial: a guard that fails open without its tool would otherwise read as a regression on a host
+that only lacks the tool.
 
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
 fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`.
@@ -168,6 +178,19 @@ graders = [{ name = "token", type = "regex", pattern = "TOKEN-1" }]
                                        # vendor graders, written verbatim into its case file;
                                        # llm and baseline graders are refused
 ```
+
+A case for the `inspect` runner carries an `[inspect]` table (section 3.3):
+
+```toml
+[inspect]
+task = "task.py@echo"                  # "<file>.py[@task]" beside case.toml, or a registry name
+                                       # such as "inspect_evals/gsm8k"
+task_args = { target = "..." }         # optional; passed with --task-config
+sample_id = "s1"                       # optional; the task must resolve to exactly one sample
+```
+
+The task file stays in the case directory and is never copied into the trial clone. The case's
+`prompt` is not used by this runner; the task's dataset holds the input.
 
 `workspace` may also be `{ repo = "@self", commit = "@candidate" }`. `@self` is the repository
 containing `evalratchet.toml`; `@candidate` is the commit passed with `evalratchet run --commit
@@ -211,7 +234,14 @@ the trial's `HOME`), `case_dir` (the case directory, for runner-side reads such 
 The runner's name and `runner_version` enter the comparability key as
 `resource_limits.runner = "<name>@<version>"`, next to the runner's own limits.
 
-`TrialSpec`: `run_id`, `case_id`, `trial` (1-based), `seed`, `order_index`.
+`TrialSpec`: `run_id`, `case_id`, `trial` (1-based), `seed`, `order_index`, `trials` (the run's
+trial count for this case).
+
+A runner that runs every trial of a case in one launch sets `RunnerIdentity.batch_trials` and
+implements `holds_result(trial) -> bool`, true when an earlier launch already produced that
+trial's result. The engine still calls `run_trial` once per trial, in its shuffled order. For a
+spending batch runner it reserves every trial of the case before a launch (any trial whose result
+the runner does not hold), and each later trial settles the reservation made then.
 
 `TrialResult`: `exit_state` (`completed | timeout | error`), `exit_code` (int or null),
 `stdout_path`, `stderr_path`, `transcript_path` (null for runners without one), `tool_calls`
@@ -272,6 +302,30 @@ reservation counted and fails the round too. A call the engine makes itself (a j
 its worst-case price through `Ledger.reserve_call`, which also refuses while any earlier usage is
 unresolved. Crossing `soft_limit_usd` logs a `budget.soft_limit` warning. Admission trials use
 their own ledger, `admit-<case_id>-<UTC stamp>-<8 hex>`.
+
+### 3.3 The Inspect AI runner
+
+`inspect` (extra `inspect`) runs the case's `[inspect].task` with `inspect eval`, `--epochs` equal
+to the run's trials, `--log-format json` into the launching trial's artifacts, `--display none`
+and `--no-fail-on-error`, in that trial's sealed clone with `HOME` set to its trial home. It is a
+batch runner: the first trial of a case to run launches, and each sample epoch `e` becomes the
+TrialResult of trial `e`, read from the log with `inspect_ai.log.read_eval_log`. A trial's
+`exit_code` is 0 when every score of its sample epoch converts to 1.0 with Inspect's
+`value_to_float` (`C`, `True`, `1`) and 1 otherwise; the case's graders then judge it like any
+other (an `exit_code` grader with `equals = 0` is the usual one). A sample error or a launch that
+writes no log is `exit_state = error`. `stdout.txt` holds the epoch's scores, `sample.json` (the
+transcript) the sample as Inspect logged it. Every epoch shares the launch's `process_id`, so the
+report labels the case correlated.
+
+Settings (`[runners.inspect]`): `model` (required, an Inspect model name such as
+`mockllm/model`), `executable` (default: this Python with `-m inspect_ai`), `timeout_s` (default
+1800, for the whole launch), `per_trial_cap_usd` (passed as `--cost-limit`, which Inspect applies
+per sample epoch), `max_input_tokens_per_call`, `max_output_tokens_per_call` (also passed as
+`--max-tokens`), `model_cost_config` (passed as `--model-cost-config`), `pass_env` and `set_env`.
+Any model outside `mockllm/` is treated as spending, so it needs `[budget]` pricing and limits;
+a sample whose cost Inspect could not compute leaves its reservation unresolved and fails the
+round. The Inspect process is not wrapped in bubblewrap; the task's own Inspect sandbox isolates
+its tools.
 
 ## 4. Grader protocol
 
@@ -335,6 +389,7 @@ Model section exactly; the engine adds `schema_version` to each.
   runs/<run_id>/artifacts/<case_id>/<trial>/   stdout, stderr, transcript, diff
   comparisons/<baseline>__<candidate>.json
   ledgers/<run_id>.json
+  admissions/<admission_id>/<label>/ each admission trial's stdout, stderr and transcript
   logs/<run_id>.jsonl                structured log events
 ```
 
@@ -384,11 +439,18 @@ evalratchet run --suite NAME [--arm baseline|candidate] [--candidate-dimension F
 evalratchet report RUN_ID [--summary] [--json]
 evalratchet compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--confirm] [--json]
 evalratchet verify RUN_ID [--rerun]
-evalratchet mcp                             serve the MCP tools over stdio
+evalratchet mcp                             serve the MCP tools over stdio (extra mcp)
 ```
 
 Every command takes `--config PATH` and `--json` (machine-readable output on stdout; logs go to
 stderr).
+
+A refused `admit` keeps every trial it ran. Its message lists one line per trial (outcome, exit
+code, the blocking graders that failed, and the stdout and stderr paths), and its `--json` error
+payload adds `admission_id` and `trials`: for each of `reference`, `null` and
+`adversarial-<id>`, its `outcome`, `exit_state`, `exit_code`, `detail`, `graders` (`type`,
+`passed`, `blocking`, `detail`) and `stdout_path` and `stderr_path` under
+`<records_dir>/admissions/<admission_id>/`.
 
 Exit codes, fixed:
 
@@ -403,9 +465,28 @@ Exit codes, fixed:
 
 ## 8. MCP tools
 
-`evalratchet mcp` (extra `mcp`) exposes: `list_suites`, `validate`, `run_suite(suite, arm,
-trials?, cases?)`, `report(run_id)`, `compare(baseline_run_id, candidate_run_id)` and
-`verify(run_id)`. Each returns the same JSON the CLI's `--json` prints.
+`evalratchet mcp [--config PATH]` (extra `mcp`, built on the official MCP Python SDK's
+`MCPServer`) serves these tools over stdio:
+
+| Tool | Arguments | Returns, as `--json` prints it |
+|---|---|---|
+| `list_suites` | none | `{suites: [...]}`, each suite's config table (no CLI command) |
+| `validate` | none | `validate --json` |
+| `run_suite` | `suite`, `arm` (default `baseline`), `trials?`, `cases?`, `candidate_dimension?`, `artifact_digest?`, `commit?` | `run --json`: the SuiteRun as the store holds it, and `totals` |
+| `report` | `run_id` | `report --json` |
+| `compare` | `baseline_run_id`, `candidate_run_id` | not implemented in this version: the error below, `exit_code` 1 |
+| `verify` | `run_id` | `verify --json` |
+
+The CLI and the tools call the same functions (`evalratchet.commands`). Each result carries the
+JSON as text and as structured content. A refusal or error returns the CLI's `{error,
+exit_code}` payload with `is_error` set; a completed run with failing trials is not an error, and
+its `totals` say so. The config is read on every call, from `--config` or by searching upward
+from the server's working directory. Without the extra, `evalratchet mcp` exits 2 naming the
+install line.
+
+The Claude Code plugin in `plugins/claude-code/` registers this server in its `.mcp.json` as
+`evalratchet mcp` and ships one skill, `evalratchet`, for validating, running, reading and
+verifying suites.
 
 ## 9. Python API
 
@@ -421,6 +502,17 @@ cmp = compare_runs(cfg, baseline_run_id, candidate_run_id)  # -> Comparison
 
 Spans: `evalratchet.run` (attributes `evalratchet.run_id`, `evalratchet.suite`,
 `evalratchet.arm`), `evalratchet.trial` (`evalratchet.case_id`, `evalratchet.trial`,
-`gen_ai.request.model` when known), `evalratchet.grade` (`evalratchet.grader.type`). Logs are
-structlog events with `run_id`, `case_id` and `trial` bound, written to stderr and to
-`logs/<run_id>.jsonl`. Neither ever carries prompt, transcript or secret content.
+`gen_ai.request.model` when known), `evalratchet.grade` (`evalratchet.grader.type`). The
+attribute `gen_ai.request.model` is the OpenTelemetry GenAI semantic convention's name; the rest
+have none and use the `evalratchet.` prefix. Logs are structlog events with `run_id`, `case_id`
+and `trial` bound, written to stderr and to `logs/<run_id>.jsonl`. Neither ever carries prompt,
+transcript or secret content.
+
+Spans use `opentelemetry-api` only. With `telemetry.otlp_endpoint` empty they go to the host
+process's tracer provider, a no-op unless it installed an SDK. With an endpoint, every command
+builds its own SDK provider (extra `otel`; resource `service.name = evalratchet`) with a batch
+span processor and the OTLP/HTTP protobuf exporter (5 s timeout per request), leaves the global
+provider untouched, and flushes when the command ends. A failed export logs one
+`telemetry.export_failed` warning (endpoint without user info, and the reason) and drops the rest
+of that command's spans; the run completes. An endpoint with no `otel` extra installed refuses
+the command (exit 2) and names the install line.

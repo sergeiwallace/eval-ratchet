@@ -24,6 +24,10 @@ uv tool install git+https://github.com/sergeiwallace/evalratchet
 uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet"
 ```
 
+Once evalratchet is published to PyPI the same install is `uv tool install 'evalratchet[mcp,otel]'`.
+The extras are optional: `mcp` for `evalratchet mcp`, `otel` for OTLP export, and `inspect` for
+the Inspect AI runner.
+
 ## Quick start
 
 ```bash
@@ -62,10 +66,20 @@ Everything is in one TOML file read at call time. The full schema, the case form
 grader protocols and the record formats are in [docs/contracts.md](docs/contracts.md). The design
 rationale is in [docs/architecture.md](docs/architecture.md).
 
+## Agents and telemetry
+
+`evalratchet mcp` serves the commands as MCP tools over stdio (`list_suites`, `validate`,
+`run_suite`, `report`, `compare`, `verify`); each returns the JSON the CLI's `--json` prints. For
+Claude Code, install the plugin in [plugins/claude-code](plugins/claude-code), which registers
+that server and adds a skill for validating, running, reading and verifying suites. Set
+`[telemetry] otlp_endpoint` to send run, trial and grade spans to an OpenTelemetry collector;
+an unreachable collector costs one warning, never the run.
+
 ## Extend
 
 Runners and graders are plugins discovered through Python entry points
-(`evalratchet.runners`, `evalratchet.graders`). A package that declares one is picked up when it is
+(`evalratchet.runners`, `evalratchet.graders`). The built-in runners are `command`, `claude-cli`,
+`claude-plugin` and `inspect` (an Inspect AI task, one epoch per trial). A package that declares one is picked up when it is
 installed in the same environment.
 
 ## Help, security and license

@@ -172,3 +172,30 @@ def test_given_the_config_edited_between_commands_when_read_then_the_new_value_a
     assert cli("validate", "--config", str(cfg)).exit_code == 0
     cfg.write_text(cfg.read_text() + "late_key = true\n")
     assert cli("validate", "--config", str(cfg)).exit_code == 2
+
+
+@pytest.mark.parametrize("prefix", ["~", "$HOME", "${HOME}"])
+def test_given_an_admission_command_under_home_when_a_suite_runs_then_its_path_expands(
+    tmp_path: Path, isolated_home: Path, prefix: str
+) -> None:
+    script = isolated_home / "bin" / "admit.sh"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\necho admitted\n")
+    script.chmod(0o755)
+    extra = f'\n[admission]\ncommand = ["{prefix}/bin/admit.sh"]\n'
+    cfg = write_config(tmp_path / "p", tmp_path / "rec", extra=extra)
+    write_case(tmp_path / "p", "a", PASSING)
+    result = cli("run", "--suite", "s", "--config", str(cfg))
+    assert result.exit_code == 0, result.stderr
+
+
+@pytest.mark.parametrize("prefix", ["$HOME", "${HOME}"])
+def test_given_records_and_scratch_dirs_under_home_when_loaded_then_both_expand(
+    tmp_path: Path, isolated_home: Path, prefix: str
+) -> None:
+    cfg = write_config(tmp_path / "p", Path(f"{prefix}/state/rec"))
+    scratch = f'[seal]\nscratch_root = "{prefix}/scratch"\n'
+    cfg.write_text(cfg.read_text().replace("[seal]\n", scratch))
+    loaded = load_config(cfg)
+    assert loaded.records_path == (isolated_home / "state" / "rec").resolve()
+    assert loaded.scratch_path == (isolated_home / "scratch").resolve()

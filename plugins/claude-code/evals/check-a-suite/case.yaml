@@ -1,0 +1,28 @@
+schema_version: "1.1"
+name: check-a-suite
+description: >-
+  The skill fires when asked how to check a repository's evalratchet suite, and the answer names
+  validate before run and finishes with verify. Paid: run it by hand with claude plugin eval,
+  never in CI.
+runs: 3
+execution:
+  prompt: >-
+    This repository has an evalratchet.toml. Before I merge a change to my agent harness, which
+    commands do I run to check the suite is valid, run the "regression" suite, read its result
+    and confirm its records were not tampered with? Give the exact commands in order.
+  max_turns: 6
+  timeout_seconds: 300
+  allowed_tools: ["Skill", "Read"]
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?evalratchet"'
+  - name: validates-first
+    type: regex
+    target: last_message
+    pattern: 'evalratchet validate[\s\S]*evalratchet run --suite regression'
+  - name: reads-and-verifies
+    type: regex
+    target: last_message
+    pattern: 'evalratchet report[\s\S]*evalratchet verify'

@@ -17,6 +17,7 @@ from evalratchet.records import (
     CommandSpec,
     EvalCase,
     GraderSpec,
+    InspectSpec,
     Origin,
     PluginSpec,
     Validation,
@@ -49,6 +50,7 @@ class CaseFile(BaseModel):
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
     plugin: PluginSpec | None = None
+    inspect: InspectSpec | None = None
     vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 
@@ -79,6 +81,12 @@ def _inside(base: Path, rel: str, what: str, case_dir: Path) -> Path:
     if not target.is_relative_to(base.resolve()):
         raise CaseError(f"{case_dir}: {what} {rel!r} escapes its directory")
     return target
+
+
+def inspect_task_file(task: str) -> str | None:
+    """The task file an `[inspect].task` names beside case.toml, or None for a registry name."""
+    file = task.split("@", 1)[0]
+    return file if file.endswith(".py") else None
 
 
 def dir_digest(path: Path) -> str:
@@ -138,6 +146,12 @@ def load_case(case_dir: Path, suite: Suite) -> LoadedCase:
             raise CaseError(
                 f"{case_dir}: plugin.path {parsed.plugin.path!r} must stay in the clone"
             )
+    if parsed.inspect is not None:
+        task_file = inspect_task_file(parsed.inspect.task)
+        if task_file is not None:
+            path = _inside(case_dir, task_file, "inspect.task", case_dir)
+            if not path.is_file():
+                raise CaseError(f"{case_dir}: inspect.task file {task_file!r} not found")
     try:
         record = EvalCase(
             case_id=parsed.case_id,
@@ -155,6 +169,7 @@ def load_case(case_dir: Path, suite: Suite) -> LoadedCase:
             graders=parsed.graders,
             command=parsed.command,
             plugin=parsed.plugin,
+            inspect=parsed.inspect,
             vocabulary_exempt=parsed.vocabulary_exempt,
             validation=parsed.validation,
         )

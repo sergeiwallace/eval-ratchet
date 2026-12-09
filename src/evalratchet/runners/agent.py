@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from evalratchet import sandbox
+from evalratchet.config import expand_home, home_path
 from evalratchet.errors import EnvironmentRefused
 from evalratchet.protocols import RunnerIdentity, TrialWorkspace
 from evalratchet.runners.command import run_process
@@ -76,9 +77,9 @@ class AgentSettings(BaseModel):
     @field_validator("credential_paths", "ro_paths")
     @classmethod
     def _absolute(cls, paths: list[str]) -> list[str]:
-        bad = [p for p in paths if not Path(p).expanduser().is_absolute()]
+        bad = [p for p in paths if not home_path(p).is_absolute()]
         if bad:
-            raise ValueError(f"paths must be absolute or start with ~: {bad}")
+            raise ValueError(f"paths must be absolute or start with ~ or $HOME: {bad}")
         return paths
 
     @model_validator(mode="after")
@@ -128,7 +129,7 @@ def _credential_mounts(paths: list[str], home: Path) -> list[sandbox.Mount]:
     real_home = Path.home().resolve()
     mounts = []
     for raw in paths:
-        source = Path(raw).expanduser().resolve()
+        source = home_path(raw).resolve()
         if not source.exists():
             raise EnvironmentRefused(f"credential path {raw} does not exist")
         target = (
@@ -171,7 +172,7 @@ def launch(
     `writable` directories are mounted read-write for the agent process and hidden from its
     shell, for runner output the agent must not change.
     """
-    found = shutil.which(settings.executable)
+    found = shutil.which(expand_home(settings.executable))
     if found is None:
         raise EnvironmentRefused(f"agent executable {settings.executable!r} is not on PATH")
     exe = Path(os.path.realpath(found))
@@ -180,7 +181,7 @@ def launch(
     creds = _credential_mounts(settings.credential_paths, home)
     ro = []
     for raw in settings.ro_paths:
-        path = Path(raw).expanduser().resolve()
+        path = home_path(raw).resolve()
         if not path.exists():
             raise EnvironmentRefused(f"ro_paths entry {raw} does not exist")
         ro.append(sandbox.Mount(path, path))

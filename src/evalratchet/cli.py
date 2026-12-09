@@ -1,4 +1,8 @@
-"""The `evalratchet` command (contract section 7). Exit codes are fixed by the contract."""
+"""The `evalratchet` command (contract section 7). Exit codes are fixed by the contract.
+
+Every command but `init`, `admit` and `mcp` is a thin front end over `evalratchet.commands`,
+which the MCP tools call too, so `--json` and a tool call return the same payload.
+"""
 
 from __future__ import annotations
 
@@ -8,17 +12,15 @@ import sys
 from collections.abc import Callable
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 
-from evalratchet import __version__, telemetry
+from evalratchet import __version__, commands
 from evalratchet import logging as elog
-from evalratchet.config import CONFIG_NAME, Config, load_config
-from evalratchet.errors import EvalratchetError, Refusal
-
-EXIT_OK, EXIT_INTERNAL, EXIT_REFUSAL, EXIT_FAILING = 0, 1, 2, 5
-NOT_IMPLEMENTED = "not implemented in this version"
+from evalratchet.commands import EXIT_OK, EXIT_REFUSAL, Outcome
+from evalratchet.config import CONFIG_NAME, Config
+from evalratchet.errors import Refusal
 
 app = typer.Typer(
     add_completion=False,
@@ -35,40 +37,22 @@ JsonOpt = Annotated[
 ]
 
 
-def _emit(as_json: bool, payload: Any, text: str) -> None:
-    if as_json:
+def _execute(as_json: bool, fn: Callable[[], Outcome]) -> None:
+    elog.configure()
+    (payload, text, code), failed = commands.invoke(fn)
+    if failed:
+        if as_json:
+            typer.echo(json.dumps(payload, indent=2))
+        typer.echo(f"evalratchet: {text}", err=True)
+    elif as_json:
         typer.echo(json.dumps(payload, indent=2, sort_keys=True, default=str))
     elif text:
         typer.echo(text)
-
-
-def _execute(as_json: bool, fn: Callable[[], tuple[Any, str, int]]) -> None:
-    elog.configure()
-    try:
-        payload, text, code = fn()
-    except EvalratchetError as exc:
-        _fail(as_json, str(exc), exc.exit_code)
-    except NotImplementedError as exc:
-        _fail(as_json, str(exc) or NOT_IMPLEMENTED, EXIT_INTERNAL)
-    except Exception as exc:  # contract: anything unexpected is exit 1
-        _fail(as_json, f"internal error: {type(exc).__name__}: {exc}", EXIT_INTERNAL)
-    else:
-        _emit(as_json, payload, text)
-        raise typer.Exit(code)
-
-
-def _fail(as_json: bool, message: str, code: int) -> None:
-    if as_json:
-        typer.echo(json.dumps({"error": message, "exit_code": code}, indent=2))
-    typer.echo(f"evalratchet: {message}", err=True)
     raise typer.Exit(code)
 
 
 def _load(config: Path | None) -> Config:
-    cfg = load_config(config)
-    elog.configure(cfg.logging.format, cfg.logging.level)
-    telemetry.configure(cfg.telemetry.enabled, cfg.telemetry.otlp_endpoint, elog.get_logger())
-    return cfg
+    return commands.load(config)
 
 
 def _version(value: bool) -> None:
@@ -95,7 +79,7 @@ def init(
 ) -> None:
     """Write a template evalratchet.toml and an example suite."""
 
-    def go() -> tuple[Any, str, int]:
+    def go() -> Outcome:
         target_cfg = config or directory / CONFIG_NAME
         target_dir = target_cfg.parent.resolve()
         cases_dir = target_dir / "evals"
@@ -116,16 +100,13 @@ def init(
 @app.command()
 def validate(config: ConfigOpt = None, as_json: JsonOpt = False) -> None:
     """Check the config and every case."""
-    from evalratchet.admission import validate as run_validate
 
-    def go() -> tuple[Any, str, int]:
-        result = run_validate(_load(config))
-        if not result["ok"]:
-            for problem in result["problems"]:
+    def go() -> Outcome:
+        payload, text, code = commands.validate(_load(config))
+        if code == EXIT_REFUSAL:
+            for problem in payload["problems"]:
                 typer.echo(problem, err=True)
-            return result, "", EXIT_REFUSAL
-        counts = ", ".join(f"{s}: {n} case(s)" for s, n in result["suites"].items())
-        return result, f"ok ({counts})", EXIT_OK
+        return payload, text, code
 
     _execute(as_json, go)
 
@@ -147,7 +128,7 @@ def admit(
     from evalratchet.admission import admit as run_admit
     from evalratchet.admission import review_from_args
 
-    def go() -> tuple[Any, str, int]:
+    def go() -> Outcome:
         cfg = _load(config)
         review = review_from_args(
             reviewer, reviewer_kind, reviewer_family, rubric_version, not found_unstated_requirement
@@ -177,54 +158,26 @@ def run(
     as_json: JsonOpt = False,
 ) -> None:
     """Run a suite; print the run id. Exit 5 when any trial failed or errored."""
-    from evalratchet.engine import run_suite
-    from evalratchet.store import Store
 
-    def go() -> tuple[Any, str, int]:
-        cfg = _load(config)
-        result = run_suite(
-            cfg,
+    def go() -> Outcome:
+        payload, text, code = commands.run(
+            _load(config),
             suite,
             arm=arm,
             candidate_dimension=candidate_dimension,
             trials=trials,
-            case_ids=case or None,
+            case_ids=case,
             artifact_digest=artifact_digest,
             commit=commit,
         )
-        records = Store(cfg.records_path).read_records(result.run_id)
-        totals = {o: sum(1 for r in records if r.outcome == o) for o in ("pass", "fail", "error")}
+        totals = payload["totals"]
         typer.echo(
-            f"{result.run_id}: {totals['pass']} pass, {totals['fail']} fail, "
-            f"{totals['error']} error",
+            f"{text}: {totals['pass']} pass, {totals['fail']} fail, {totals['error']} error",
             err=True,
         )
-        code = EXIT_OK if totals["fail"] == totals["error"] == 0 else EXIT_FAILING
-        payload = {"run": result.model_dump(mode="json"), "totals": totals}
-        return payload, result.run_id, code
+        return payload, text, code
 
     _execute(as_json, go)
-
-
-def _report_text(data: dict[str, Any], summary: bool) -> str:
-    totals = data["totals"]
-    head = (
-        f"{data['run']['run_id']}  suite={data['run']['suite']}  arm={data['run']['arm']}  "
-        f"pass={totals['pass']} fail={totals['fail']} error={totals['error']}"
-    )
-    if summary:
-        return head
-    lines = [head]
-    for entry in data["cases"]:
-        if entry["label"] == "independent":
-            bound = (
-                f"failure rate <= {entry['failure_rate_upper_bound']:.3f} "
-                f"at {entry['confidence']:.0%} (one-sided)"
-            )
-        else:
-            bound = "correlated, no nominal bound: " + ", ".join(entry["correlation"])
-        lines.append(f"  {entry['case_id']}: {entry['passes']}/{entry['trials']} passed; {bound}")
-    return "\n".join(lines)
 
 
 @app.command()
@@ -235,13 +188,7 @@ def report(
     as_json: JsonOpt = False,
 ) -> None:
     """Each case's pass count with the failure-rate bound it supports."""
-    from evalratchet.engine import report as build_report
-
-    def go() -> tuple[Any, str, int]:
-        data = build_report(_load(config), run_id)
-        return data, _report_text(data, summary), EXIT_OK
-
-    _execute(as_json, go)
+    _execute(as_json, lambda: commands.report(_load(config), run_id, summary))
 
 
 @app.command()
@@ -253,11 +200,7 @@ def compare(
     as_json: JsonOpt = False,
 ) -> None:
     """Compare two runs case by case (not implemented in this version)."""
-
-    def go() -> tuple[Any, str, int]:
-        raise NotImplementedError(f"compare is {NOT_IMPLEMENTED}")
-
-    _execute(as_json, go)
+    _execute(as_json, lambda: commands.compare(_load(config), baseline_run_id, candidate_run_id))
 
 
 @app.command()
@@ -268,26 +211,18 @@ def verify(
     as_json: JsonOpt = False,
 ) -> None:
     """Recompute a run's hash chain; exit 2 on any break."""
-    from evalratchet.engine import verify_run
-
-    def go() -> tuple[Any, str, int]:
-        cfg = _load(config)
-        if rerun:
-            raise NotImplementedError(f"verify --rerun is {NOT_IMPLEMENTED}")
-        data = verify_run(cfg, run_id)
-        return data, f"{run_id}: chain ok ({data['records']} records)", EXIT_OK
-
-    _execute(as_json, go)
+    _execute(as_json, lambda: commands.verify(_load(config), run_id, rerun))
 
 
 @app.command()
-def mcp(config: ConfigOpt = None, as_json: JsonOpt = False) -> None:
-    """Serve the MCP tools over stdio (not implemented in this version)."""
-
-    def go() -> tuple[Any, str, int]:
-        raise NotImplementedError(f"mcp is {NOT_IMPLEMENTED}")
-
-    _execute(as_json, go)
+def mcp(config: ConfigOpt = None) -> None:
+    """Serve the MCP tools over stdio (needs the mcp extra)."""
+    try:
+        from evalratchet.mcp_server import serve
+    except ImportError as exc:
+        typer.echo(f"evalratchet: {exc}", err=True)
+        raise typer.Exit(EXIT_REFUSAL) from None
+    serve(config)
 
 
 def main() -> None:

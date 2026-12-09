@@ -23,7 +23,6 @@ from evalratchet.config import git_toplevel
 from evalratchet.errors import SealRefused
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
-UNPACK = ["-c", "fetch.unpackLimit=2147483647", "-c", "transfer.unpackLimit=2147483647"]
 # Trial-visible names stay neutral (vocabulary blinding): no engine name, no measuring words.
 TRIAL_DIR_PATTERN = "w-xxxxxxxx"
 CLONE_DIR = "repo"
@@ -115,8 +114,38 @@ def _tree_objects(clone: Path, *paths: str) -> dict[str, str]:
     return objects
 
 
+def _drop_objects(clone: Path, purged: list[str]) -> None:
+    """Rewrite the object store as one pack of every object but the purged ones.
+
+    The fetch leaves the pinned commit's objects packed (or loose, for a small fetch). Writing
+    one new pack from the kept ids and deleting the old packs and loose objects removes the
+    purged objects without unpacking tens of thousands of files first.
+    """
+    objects = clone / ".git" / "objects"
+    listing = git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+    drop = set(purged)
+    keep = [oid for oid in listing.split() if oid not in drop]
+    old_packs = sorted((objects / "pack").glob("pack-*"))
+    out = subprocess.run(
+        ["git", "pack-objects", "-q", str(objects / "pack" / "pack")],
+        cwd=clone,
+        env=_git_env(),
+        input="\n".join(keep) + "\n",
+        capture_output=True,
+        text=True,
+    )
+    if out.returncode != 0:
+        raise SealRefused(f"git pack-objects failed: {out.stderr.strip()[:300]}")
+    new_pack = {f"pack-{out.stdout.strip()}.{ext}" for ext in ("pack", "idx", "rev")}
+    for path in old_packs:
+        if path.name not in new_pack:
+            path.unlink()
+    for loose_dir in objects.glob("[0-9a-f][0-9a-f]"):
+        shutil.rmtree(loose_dir)
+
+
 def _purge_excluded(clone: Path, exclude_paths: list[str]) -> list[str]:
-    """Remove excluded paths from the work tree, index and loose objects; return purged ids."""
+    """Remove excluded paths from the work tree, index and object store; return purged ids."""
     root = clone.resolve()
     present = []
     for rel in exclude_paths:
@@ -129,12 +158,7 @@ def _purge_excluded(clone: Path, exclude_paths: list[str]) -> list[str]:
         return []
     kept = {oid for path, oid in _tree_objects(clone).items() if path not in excluded}
     purged = sorted(set(excluded.values()) - kept)
-    objects = clone / ".git" / "objects"
-    for oid in purged:
-        loose = objects / oid[:2] / oid[2:]
-        if not loose.is_file():
-            raise SealRefused(f"excluded object {oid[:12]} is packed and cannot be removed")
-        loose.unlink()
+    _drop_objects(clone, purged)
     git(clone, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *present)
     for rel in present:
         target = root / rel
@@ -163,12 +187,19 @@ def verify_isolation(clone: Path, commit: str, purged: list[str]) -> None:
     commits = {line.split()[1] for line in batch.splitlines() if line.startswith("commit ")}
     if commits != {commit}:
         raise SealRefused(f"trial clone holds {len(commits)} commits, not only the pinned one")
-    for oid in purged:
+    if purged:
         probe = subprocess.run(
-            ["git", "cat-file", "-e", oid], cwd=clone, env=_git_env(), capture_output=True
+            ["git", "cat-file", "--batch-check=%(objectname)"],
+            cwd=clone,
+            env=_git_env(),
+            input="\n".join(purged) + "\n",
+            capture_output=True,
+            text=True,
         )
-        if probe.returncode == 0:
-            raise SealRefused(f"excluded object {oid[:12]} is still readable")
+        readable = [line for line in probe.stdout.splitlines() if not line.endswith(" missing")]
+        if probe.returncode != 0 or readable:
+            first = readable[0][:12] if readable else "?"
+            raise SealRefused(f"excluded object {first} is still readable")
 
 
 @contextmanager
@@ -193,7 +224,7 @@ def sealed_clone(
         clone.mkdir()
         home.mkdir()
         git(clone, "init", "-q")
-        git(clone, *UNPACK, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head",
+        git(clone, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head",
             source, commit)  # fmt: skip
         git(clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", commit)
         purged = _purge_excluded(clone, exclude_paths)

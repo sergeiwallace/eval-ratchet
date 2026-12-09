@@ -69,6 +69,36 @@ def test_given_exclude_paths_when_sealed_then_the_evals_tree_is_unreadable_but_s
         assert probe(clone.path, "cat-file", "-p", "HEAD:shared.txt").stdout == "same\n"
 
 
+def test_given_a_large_commit_when_sealed_then_its_objects_stay_packed_and_excluded_ones_are_gone(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "src"
+    files = {f"src/f{i}.txt": f"file {i}\n" for i in range(300)}
+    files.update({f"evals/s/c{i}/case.toml": f"secret {i}\n" for i in range(20)})
+    commit = make_repo(src, files)
+    with sealed_clone(str(src), commit, ["evals"], tmp_path / "scratch", 0) as clone:
+        objects = clone.path / ".git" / "objects"
+        assert list(objects.glob("[0-9a-f][0-9a-f]/*")) == []
+        assert len(list((objects / "pack").glob("pack-*.pack"))) == 1
+        assert probe(clone.path, "cat-file", "-e", f"{commit}:evals/s/c3/case.toml").returncode
+        assert probe(clone.path, "cat-file", "-p", "HEAD:src/f7.txt").stdout == "file 7\n"
+        assert (clone.path / "src" / "f299.txt").read_text() == "file 299\n"
+        assert not (clone.path / "evals").exists()
+
+
+def test_given_a_purged_object_still_readable_when_isolation_is_checked_then_the_trial_is_aborted(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "src"
+    first, _ = two_commit_repo(src)
+    with sealed_clone(str(src), first, ["evals"], tmp_path / "scratch", 0) as clone:
+        kept = probe(clone.path, "rev-parse", "HEAD:shared.txt").stdout.strip()
+        gone = git(src, "rev-parse", f"{first}:evals/s/c/case.toml")
+        verify_isolation(clone.path, first, [gone])
+        with pytest.raises(SealRefused, match=f"excluded object {kept[:12]} is still readable"):
+            verify_isolation(clone.path, first, [gone, kept])
+
+
 def test_given_a_trial_when_its_context_ends_then_the_clone_is_removed(tmp_path: Path) -> None:
     src = tmp_path / "src"
     first, _ = two_commit_repo(src)

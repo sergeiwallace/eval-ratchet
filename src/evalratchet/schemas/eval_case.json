@@ -97,6 +97,13 @@
           "title": "Env",
           "type": "array"
         },
+        "requires": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Requires",
+          "type": "array"
+        },
         "stdin_file": {
           "anyOf": [
             {
@@ -139,6 +146,42 @@
         "type"
       ],
       "title": "GraderSpec",
+      "type": "object"
+    },
+    "InspectSpec": {
+      "additionalProperties": false,
+      "description": "An `inspect` case: the Inspect AI task to run and the one sample it is scored on.",
+      "properties": {
+        "sample_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sample Id"
+        },
+        "task": {
+          "minLength": 1,
+          "title": "Task",
+          "type": "string"
+        },
+        "task_args": {
+          "additionalProperties": true,
+          "title": "Task Args",
+          "type": "object"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "title": "InspectSpec",
       "type": "object"
     },
     "Origin": {
@@ -366,6 +409,17 @@
       },
       "title": "Grants",
       "type": "array"
+    },
+    "inspect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InspectSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "kind": {
       "enum": [

@@ -1,35 +1,151 @@
-"""OpenTelemetry spans for run, trial and grade (contract section 10).
+"""OpenTelemetry spans for run, trial and grade (contract section 10), and their OTLP export.
 
-Only `opentelemetry-api` is used here, so spans are no-ops until the host process installs an SDK
-tracer provider. Export from evalratchet itself (`telemetry.otlp_endpoint`) is not built in this
-version; when an endpoint is configured the run logs one warning and continues.
+Spans are created through `opentelemetry-api` only. With no `telemetry.otlp_endpoint` they go to
+whatever tracer provider the host process installed, which is a no-op unless it installed an SDK.
+With an endpoint, evalratchet builds its own SDK provider (the `otel` extra) with a batch span
+processor and an OTLP/HTTP exporter, without touching the global provider. An export that fails
+logs one `telemetry.export_failed` warning per command and drops the rest of that command's spans,
+so an unreachable collector never fails or slows a run beyond one export attempt.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import logging
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from opentelemetry import trace
 
 from evalratchet import __version__
+from evalratchet.errors import ConfigError
 
-_settings: dict[str, Any] = {"enabled": True}
+TRACES_PATH = "/v1/traces"
+EXPORT_TIMEOUT_S = 5.0
+FLUSH_TIMEOUT_MS = 15_000
+EXTRA_MISSING = (
+    "telemetry.otlp_endpoint is set but the otel extra is not installed: "
+    "uv tool install 'evalratchet[otel]'"
+)
+# The OTLP exporter's own loggers; their per-attempt errors are replaced by one structured warning.
+_EXPORTER_LOGGERS = (
+    "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+    "opentelemetry.exporter.otlp.common.http",
+)
+
+_state: dict[str, Any] = {"enabled": True, "endpoint": "", "provider": None, "exporter": None}
+
+
+def traces_url(endpoint: str) -> str:
+    """The OTLP/HTTP traces URL: a base URL gets the `/v1/traces` signal path."""
+    parts = urlsplit(endpoint)
+    if parts.path in ("", "/"):
+        parts = parts._replace(path=TRACES_PATH)
+    return urlunsplit(parts)
+
+
+def _public(url: str) -> str:
+    """The URL without user info, query or fragment, safe to log."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
+def _build(endpoint: str, log: Any) -> None:
+    try:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import (
+            BatchSpanProcessor,
+            SpanExporter,
+            SpanExportResult,
+        )
+    except ImportError as exc:
+        raise ConfigError(EXTRA_MISSING) from exc
+
+    class _OnceWarningExporter(SpanExporter):
+        """Delegates to the OTLP exporter; after one failure it logs once and drops spans."""
+
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.inner = OTLPSpanExporter(endpoint=url, timeout=EXPORT_TIMEOUT_S)
+            self.log = log
+            self.failed = False
+
+        def export(self, spans: Sequence[Any]) -> SpanExportResult:
+            if self.failed:
+                return SpanExportResult.FAILURE
+            try:
+                result = self.inner.export(spans)
+            except Exception as exc:  # an exporter crash must never reach the run
+                result, detail = SpanExportResult.FAILURE, type(exc).__name__
+            else:
+                detail = "the collector did not accept the batch"
+            if result is not SpanExportResult.SUCCESS:
+                self.failed = True
+                self.log.warning(
+                    "telemetry.export_failed",
+                    endpoint=_public(self.url),
+                    detail=detail,
+                    dropped="the remaining spans of this command",
+                )
+            return result
+
+        def shutdown(self) -> None:
+            self.inner.shutdown()
+
+        def force_flush(self, timeout_millis: int = 30_000) -> bool:
+            return True
+
+    for name in _EXPORTER_LOGGERS:
+        logger = logging.getLogger(name)
+        logger.addHandler(logging.NullHandler())
+        logger.propagate = False
+    exporter = _OnceWarningExporter(traces_url(endpoint))
+    provider = TracerProvider(
+        resource=Resource.create({"service.name": "evalratchet", "service.version": __version__})
+    )
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    _state.update(endpoint=endpoint, provider=provider, exporter=exporter)
 
 
 def configure(enabled: bool, otlp_endpoint: str, log: Any) -> None:
-    _settings["enabled"] = enabled
-    if enabled and otlp_endpoint:
-        log.warning(
-            "telemetry.export_unavailable",
-            reason="OTLP export is not implemented in this version; spans are not exported",
-        )
+    """Apply the config's `[telemetry]` table; called by every command at config load."""
+    _state["enabled"] = enabled
+    if not (enabled and otlp_endpoint):
+        _drop()
+        return
+    if _state["provider"] is None or _state["endpoint"] != otlp_endpoint:
+        _drop()
+        _build(otlp_endpoint, log)
+    exporter = _state["exporter"]
+    exporter.log = log
+    exporter.failed = False
+
+
+def _drop() -> None:
+    provider = _state["provider"]
+    if provider is not None:
+        provider.shutdown()
+    _state.update(endpoint="", provider=None, exporter=None)
+
+
+def flush() -> None:
+    """Send every finished span now; called when a command ends."""
+    provider = _state["provider"]
+    if provider is not None:
+        provider.force_flush(FLUSH_TIMEOUT_MS)
 
 
 def _tracer() -> trace.Tracer:
-    if not _settings["enabled"]:
+    if not _state["enabled"]:
         return trace.NoOpTracer()
+    provider = _state["provider"]
+    if provider is not None:
+        return provider.get_tracer("evalratchet", __version__)
     return trace.get_tracer("evalratchet", __version__)
 
 

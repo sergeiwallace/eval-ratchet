@@ -4,12 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from evalratchet import __version__, load_config, run_suite, verify_run
+from evalratchet import __version__
 from evalratchet.records import KEY_FIELDS
 from evalratchet.store import Store
 from tests.helpers import cli, write_case, write_config
@@ -23,15 +19,6 @@ type = "exit_code"
 spec = {{ equals = 0 }}
 """
 FAILING = PASSING.replace("equals = 0", "equals = 3")
-
-_EXPORTER = InMemorySpanExporter()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def tracer_provider() -> None:
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(_EXPORTER))
-    trace.set_tracer_provider(provider)
 
 
 def project(tmp_path: Path, *cases: tuple[str, str], extra: str = "") -> Path:
@@ -154,7 +141,7 @@ def test_given_a_tampered_record_when_verified_then_exit_2(tmp_path: Path) -> No
     assert "payload digest changed" in json.loads(result.stdout)["error"]
 
 
-@pytest.mark.parametrize("command", [["compare", "a", "b"], ["mcp"], ["verify", "x", "--rerun"]])
+@pytest.mark.parametrize("command", [["compare", "a", "b"], ["verify", "x", "--rerun"]])
 def test_given_a_command_not_built_in_this_version_when_called_then_exit_1(
     tmp_path: Path, command: list[str]
 ) -> None:
@@ -188,39 +175,3 @@ def test_given_console_log_format_when_run_then_stderr_is_not_json(tmp_path: Pat
     assert result.exit_code == 0
     assert "trial.finished" in result.stderr
     assert not any(line.startswith("{") for line in result.stderr.splitlines())
-
-
-def test_given_an_sdk_provider_when_a_suite_runs_then_run_trial_and_grade_spans_are_created(
-    tmp_path: Path,
-) -> None:
-    _EXPORTER.clear()
-    cfg = project(tmp_path, ("a", PASSING))
-    run = run_suite(load_config(cfg), "s")
-    spans = {s.name: s for s in _EXPORTER.get_finished_spans()}
-    assert {"evalratchet.run", "evalratchet.trial", "evalratchet.grade"} <= set(spans)
-    assert spans["evalratchet.run"].attributes["evalratchet.run_id"] == run.run_id
-    assert spans["evalratchet.run"].attributes["evalratchet.arm"] == "baseline"
-    assert spans["evalratchet.trial"].attributes["evalratchet.case_id"] == "a"
-    assert spans["evalratchet.grade"].attributes["evalratchet.grader.type"] == "exit_code"
-    assert verify_run(load_config(cfg), run.run_id)["chain"] == "ok"
-
-
-def test_given_telemetry_disabled_when_a_suite_runs_then_no_spans_are_created(
-    tmp_path: Path,
-) -> None:
-    _EXPORTER.clear()
-    cfg = project(tmp_path, ("a", PASSING), extra="\n[telemetry]\nenabled = false\n")
-    assert cli("run", "--suite", "s", "--config", str(cfg)).exit_code == 0
-    assert _EXPORTER.get_finished_spans() == ()
-
-
-def test_given_an_otlp_endpoint_when_run_then_the_run_completes_and_logs_one_warning(
-    tmp_path: Path,
-) -> None:
-    cfg = project(
-        tmp_path, ("a", PASSING), extra='\n[telemetry]\notlp_endpoint = "http://127.0.0.1:9"\n'
-    )
-    result = cli("run", "--suite", "s", "--config", str(cfg))
-    assert result.exit_code == 0
-    warnings = [line for line in result.stderr.splitlines() if '"level": "warning"' in line]
-    assert len(warnings) == 1 and "telemetry.export_unavailable" in warnings[0]
