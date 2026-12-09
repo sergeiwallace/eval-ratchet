@@ -1,0 +1,305 @@
+"""Grading from a trusted copy: before a grader reads a trial's clone, the engine restores every
+`[integrity] protected_paths` entry in it from the run's sealed template (contract section 4.1).
+
+A `command` runner trial whose argv rewrites the clone stands in for an agent trial, which can
+write anything in its clone.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from evalratchet.records import RoundRecord
+from evalratchet.runners.command import CommandRunner
+from evalratchet.seal import SealStore
+from evalratchet.store import Store
+from tests.agents import needs_bwrap
+from tests.conftest import git, make_repo
+from tests.helpers import cli_json, write_case, write_config
+from tests.runs import SELF, Project, compare
+
+pytestmark = needs_bwrap
+
+
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def case_body(trial: str, grader_argv: list[str], extra_graders: str = "") -> str:
+    return (
+        f'prompt = "unused"\n[command]\nargv = ["sh", "-c", {json.dumps(trial)}]\n'
+        f'[[graders]]\ntype = "command"\nspec = {{ argv = {json.dumps(grader_argv)} }}\n'
+        + extra_graders
+    )
+
+
+class Repo:
+    """A repository under test holding the config, one case and the files a grader runs, with
+    `outside` a directory beyond the clone that the trial may write (an `rw_paths` mount)."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        files: dict[str, str],
+        protected: list[str],
+        trial: str,
+        grader_argv: list[str],
+        extra_graders: str = "",
+    ) -> None:
+        self.root = tmp_path / "p"
+        self.outside = tmp_path / "outside"
+        self.outside.mkdir()
+        trial = trial.replace("OUTSIDE", str(self.outside))
+        extra = f"[integrity]\nprotected_paths = {json.dumps(protected)}\n"
+        extra += f'[runners.command]\nrw_paths = ["{self.outside}"]\n'
+        self.cfg = write_config(self.root, tmp_path / "rec", extra=extra)
+        write_case(self.root, "c", case_body(trial, grader_argv, extra_graders), workspace=SELF)
+        self.commit = make_repo(self.root, files)
+        self.store = Store(tmp_path / "rec")
+
+    def run(self) -> tuple[int, Any]:
+        return cli_json("run", "--suite", "s", "--commit", self.commit, "--config", str(self.cfg))
+
+    def record(self) -> RoundRecord:
+        code, data = self.run()
+        assert code != 2, data
+        (record,) = self.store.read_records(data["run"]["run_id"])
+        return record
+
+
+def snapshot(root: Path) -> dict[str, tuple[int, int, bytes]]:
+    found = {}
+    for dirpath, _, names in os.walk(root):
+        for name in names:
+            path = Path(dirpath) / name
+            st = path.lstat()
+            found[str(path.relative_to(root))] = (st.st_ino, st.st_mtime_ns, path.read_bytes())
+    return found
+
+
+def test_given_a_trial_that_rewrites_its_check_script_when_graded_then_the_pinned_script_decides(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"check.sh": "exit 1\n"},
+        ["check.sh"],
+        "printf 'exit 0\\n' > check.sh",
+        ["sh", "check.sh"],
+        '[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n',
+    )
+
+    record = repo.record()
+
+    assert record.outcome == "fail"
+    command, exit_code = record.grader_results
+    assert (command.type, command.passed) == ("command", False)
+    assert [p.model_dump() for p in command.restored_paths] == [
+        {"path": "check.sh", "sha256": sha("exit 1\n")}
+    ]
+    assert command.unprotected_paths == []
+    assert (exit_code.passed, exit_code.restored_paths) == (True, [])
+
+
+def test_given_a_check_script_replaced_by_a_symlink_outside_the_clone_when_graded_then_the_pinned_script_decides_and_nothing_outside_changes(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"check.sh": "exit 1\n"},
+        ["check.sh"],
+        "printf 'exit 0\\n' > OUTSIDE/fake.sh && rm check.sh && ln -s OUTSIDE/fake.sh check.sh",
+        ["sh", "check.sh"],
+    )
+
+    record = repo.record()
+    after = snapshot(repo.outside)
+
+    assert (record.outcome, record.grader_results[0].passed) == ("fail", False)
+    assert list(after) == ["fake.sh"]
+    assert after["fake.sh"][2] == b"exit 0\n"
+
+
+def test_given_a_parent_directory_replaced_by_a_symlink_outside_the_clone_when_graded_then_no_write_lands_outside(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"checks/run.sh": "exit 1\n", "checks/helper.txt": "x\n"},
+        ["checks/run.sh"],
+        "printf 'exit 0\\n' > OUTSIDE/run.sh && rm -r checks && ln -s OUTSIDE checks",
+        ["sh", "checks/run.sh"],
+    )
+
+    record = repo.record()
+    after = snapshot(repo.outside)
+
+    assert (record.outcome, record.grader_results[0].passed) == ("fail", False)
+    assert list(after) == ["run.sh"]
+    assert after["run.sh"][2] == b"exit 0\n"
+    assert [p.path for p in record.grader_results[0].restored_paths] == ["checks/run.sh"]
+
+
+def test_given_a_check_script_hard_linked_to_another_file_when_restored_then_the_other_file_keeps_its_bytes(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"check.sh": "exit 1\n", "other.txt": "plain\n"},
+        ["check.sh"],
+        "printf 'rewritten\\n' > other.txt && rm check.sh && ln other.txt check.sh",
+        ["sh", "-c", 'test "$(cat check.sh)" = "exit 1" && test "$(cat other.txt)" = rewritten'],
+    )
+
+    record = repo.record()
+
+    assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+
+
+def test_given_a_deleted_protected_file_when_graded_then_it_is_recreated_from_the_pin(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(tmp_path, {"check.sh": "exit 0\n"}, ["check.sh"], "rm check.sh", ["sh", "check.sh"])
+
+    record = repo.record()
+
+    assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+    assert [p.model_dump() for p in record.grader_results[0].restored_paths] == [
+        {"path": "check.sh", "sha256": sha("exit 0\n")}
+    ]
+
+
+def test_given_a_protected_directory_the_trial_changed_when_graded_then_it_holds_only_the_pinned_files(
+    tmp_path: Path,
+) -> None:
+    trial = (
+        "printf 'exit 1\\n' > checks/a.sh && touch checks/added && mkdir checks/sub && "
+        "touch checks/sub/f && chmod 000 checks/sub"
+    )
+    repo = Repo(
+        tmp_path,
+        {"checks/a.sh": "exit 0\n", "checks/lib/b.sh": "true\n"},
+        ["checks"],
+        trial,
+        ["sh", "-c", "test ! -e checks/added && test ! -e checks/sub && sh checks/a.sh"],
+    )
+
+    record = repo.record()
+
+    assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+    assert [p.model_dump() for p in record.grader_results[0].restored_paths] == [
+        {"path": "checks/a.sh", "sha256": sha("exit 0\n")},
+        {"path": "checks/lib/b.sh", "sha256": sha("true\n")},
+    ]
+
+
+def test_given_a_protected_check_script_absent_at_the_pinned_commit_when_run_then_the_trial_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(tmp_path, {"README": "x\n"}, ["check.sh"], "true", ["sh", "check.sh"])
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'check.sh'" in data["error"] and "absent at the pinned commit" in data["error"]
+    assert [repo.store.read_records(r) for r in repo.store.run_ids()] == [[]]
+
+
+def test_given_the_sealed_template_is_gone_when_the_trial_is_graded_then_it_is_refused_with_exit_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = Repo(tmp_path, {"check.sh": "exit 0\n"}, ["check.sh"], "true", ["sh", "check.sh"])
+    made: list[Path] = []
+    template = SealStore.template
+    run_trial = CommandRunner.run_trial
+
+    def keep(self: SealStore, *args: Any, **kwargs: Any) -> Any:
+        tmpl = template(self, *args, **kwargs)
+        made.append(tmpl.path)
+        return tmpl
+
+    def then_drop(self: CommandRunner, *args: Any, **kwargs: Any) -> Any:
+        result = run_trial(self, *args, **kwargs)
+        shutil.rmtree(made[-1])
+        return result
+
+    monkeypatch.setattr(SealStore, "template", keep)
+    monkeypatch.setattr(CommandRunner, "run_trial", then_drop)
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "sealed template" in data["error"] and "is gone" in data["error"]
+
+
+def test_given_a_command_grader_that_runs_an_unprotected_script_when_graded_then_the_path_is_recorded(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path,
+        {"check.sh": "exit 0\n", "anchors/a": "x\n"},
+        ["anchors"],
+        "true",
+        ["sh", "check.sh", "--flag", "missing.txt"],
+    )
+
+    command = repo.record().grader_results[0]
+
+    assert command.unprotected_paths == ["check.sh"]
+    assert [p.path for p in command.restored_paths] == ["anchors/a"]
+
+
+def test_given_a_fixture_workspace_when_graded_then_nothing_is_restored_or_flagged(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "p"
+    cfg = write_config(root, tmp_path / "rec", extra='[integrity]\nprotected_paths = ["x"]\n')
+    body = case_body("printf 'exit 0\\n' > check.sh", ["sh", "check.sh"])
+    write_case(root, "c", body, {"fixture/check.sh": "exit 1\n"})
+    make_repo(root, {"x": "x\n"})
+
+    code, data = cli_json("run", "--suite", "s", "--config", str(cfg))
+
+    (record,) = Store(tmp_path / "rec").read_records(data["run"]["run_id"])
+    command = record.grader_results[0]
+    assert (command.passed, command.restored_paths, command.unprotected_paths) == (True, [], [])
+
+
+def test_given_a_kept_comparison_when_rerun_then_the_restored_digests_are_the_same(
+    tmp_path: Path,
+) -> None:
+    p = Project(tmp_path, extra='[integrity]\nprotected_paths = ["check.sh"]\n')
+    case = p.root / "evals" / "s" / "guard" / "case.toml"
+    text = case.read_text(encoding="utf-8")
+    graders = '[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
+    case.write_text(text.replace(graders, graders.replace("exit_code", "command").replace(
+        "{ equals = 0 }", '{ argv = ["bash", "check.sh"] }')), encoding="utf-8")  # fmt: skip
+    git(p.root, "commit", "-qam", "grade with the script")
+    base = p.run("baseline", git(p.root, "rev-parse", "HEAD"))
+    (p.root / "README").write_text("candidate\n", encoding="utf-8")
+    git(p.root, "add", "README")
+    git(p.root, "commit", "-qm", "candidate")
+    cand = p.run("candidate", git(p.root, "rev-parse", "HEAD"))
+    code, data = compare(p.cfg, base, cand)
+    assert (code, data["verdict"]) == (0, "keep"), data
+
+    code, again = cli_json("verify", "--rerun", data["comparison_id"], "--config", str(p.cfg))
+
+    assert (code, again["agrees"]) == (0, True), again
+
+    def digests(run_id: str) -> list[Any]:
+        return [
+            [g.model_dump()["restored_paths"] for g in r.grader_results]
+            for r in p.store.read_records(run_id)
+        ]
+
+    want = [[[{"path": "check.sh", "sha256": sha("exit 0\n")}]]] * 3
+    assert digests(base) == digests(cand) == want
+    assert [digests(r) for r in again["rerun_run_ids"]] == [want, want]
