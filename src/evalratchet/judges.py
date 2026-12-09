@@ -22,7 +22,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -100,7 +100,21 @@ class JudgeSpec(BaseModel):
     def _path_for_file(self) -> JudgeSpec:
         if (self.target == "file") != (self.path is not None):
             raise ValueError("path is required for target 'file' and only for it")
+        if self.reference is not None:
+            ref = PurePosixPath(self.reference)
+            if ref.is_absolute() or ".." in ref.parts or "\\" in self.reference:
+                raise ValueError("reference must be a relative path inside the case directory")
         return self
+
+
+def reference_path(case_dir: Path, reference: str) -> Path | None:
+    """The reference file with its symlinks resolved; None unless it is a regular file strictly
+    inside the case directory, so the judge is never sent any other file on the host."""
+    root = case_dir.resolve()
+    target = (root / reference).resolve()
+    if target == root or not target.is_relative_to(root) or not target.is_file():
+        return None
+    return target
 
 
 class JudgeGrader:
@@ -316,7 +330,10 @@ def grade(
         passed = {"pass": True, "fail": False}.get(verdict or "")
         return [counted(passed, f"judge verdict {verdict!r}", item_sha256=item)]
 
-    reference = (ws.case_dir / spec.reference).read_text(encoding="utf-8", errors="replace")
+    ref_path = reference_path(ws.case_dir, spec.reference)
+    if ref_path is None:
+        return [counted(None, "the reference is not a regular file inside the case directory")]
+    reference = ref_path.read_text(encoding="utf-8", errors="replace")
     pair = pair_digest(criterion, subject, reference)
     ordered: list[GraderResult] = []
     for order, shown in ((1, (subject, reference)), (2, (reference, subject))):

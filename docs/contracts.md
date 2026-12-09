@@ -1003,7 +1003,10 @@ blocking = true                        # still advisory until section 13.4 allow
 
 `spec` keys: `judge`, `criterion` (one atomic binary criterion, at most 500 characters), `target`
 (`stdout`, the default, `stderr` or `file` with `path` in the clone) and `reference` (optional: a
-file beside case.toml).
+file in the case directory). A `reference` that is absolute or holds `..` is refused with the
+spec; one that resolves, through any symlink, to anything but a regular file strictly inside the
+case directory is a `validate` problem, and at grading time its result is indeterminate and the
+judge is not called, so no other file on the host reaches the model.
 
 The judge id is `judge-<16 hex>`, from the SHA-256 of the canonical JSON of the prompt file's
 text, the model id, the grading parameters (`params` plus `max_output_tokens`) and the engine's

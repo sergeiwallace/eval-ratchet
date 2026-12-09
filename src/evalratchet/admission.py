@@ -113,6 +113,13 @@ def case_problems(cfg: Config, case: LoadedCase) -> list[str]:
         unknown = isinstance(named, str) and named not in cfg.judges.models
         if g.type == judges.JUDGE_TYPE and unknown:
             problems.append(f"grader 'llm' names {named!r}, which is not under [judges.models]")
+        ref = g.spec.get("reference")
+        contained = not isinstance(ref, str) or not ref
+        contained = contained or judges.reference_path(case.case_dir, ref) is not None
+        if g.type == judges.JUDGE_TYPE and not contained:
+            problems.append(
+                f"grader 'llm' reference {ref!r} is not a regular file inside the case directory"
+            )
         if g.blocking and getattr(grader, "deterministic", False):
             blocking_deterministic = True
     if not blocking_deterministic:
