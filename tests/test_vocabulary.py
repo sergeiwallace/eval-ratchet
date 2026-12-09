@@ -71,7 +71,9 @@ def test_given_a_listed_word_in_trial_visible_material_when_admitted_then_exit_2
     assert where in result.stderr
 
 
-@pytest.mark.parametrize("text", ["latest", "contest", "attestation", "Protester"])
+@pytest.mark.parametrize(
+    "text", ["latest", "contest", "attestation", "Protester", "testé", "testd", "testr"]
+)
 def test_given_a_word_that_only_contains_a_listed_word_when_admitted_then_it_is_allowed(
     tmp_path: Path, text: str
 ) -> None:
@@ -86,6 +88,9 @@ def test_given_a_word_that_only_contains_a_listed_word_when_admitted_then_it_is_
         ("run_tests", "the prompt"),
         ("TestRunner", "the prompt"),
         ("testing", "the prompt"),
+        ("tested", "the prompt"),
+        ("Testers", "the prompt"),
+        ("ＴＥＳＴ", "the prompt"),
         ("my-test.py", "fixture path my-test.py"),
     ],
 )

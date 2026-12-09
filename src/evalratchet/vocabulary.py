@@ -6,18 +6,18 @@ exempt: the prompt, the command argv and stdin, the fixture's file paths and con
 working-directory path and the environment variable names the trial receives. The contents of a
 `{repo, commit}` or `@self` clone are the system under test and are not checked.
 
-Matching is by token, not substring: `latest` does not contain the word `test`. Text splits into
-tokens at every character that is not an ASCII letter or digit (spaces, punctuation, `_`, `-`,
-`/`, `.`), at a lower-to-upper case change (`TestRunner`), before the last capital of a capital
-run followed by a lower-case letter (`HTTPTest`), and between letters and digits. A token matches
-a word when it is the word or one of its simple inflections (`INFLECTIONS`, with a final `e`
-dropped before a vowel ending: `scoring`); a word of several tokens (`red-team`) matches those
+Matching is by token, not substring: `latest` does not contain the word `test`. Text is NFKC
+normalized, then splits into tokens at every character that is not a Unicode letter or digit
+(spaces, punctuation, `_`, `-`, `/`, `.`), at a lower-to-upper case change (`TestRunner`), before
+the last capital of a capital run followed by a lower-case letter (`HTTPTest`), and between
+letters and digits; `testé` is one token. A token matches a word when it is the word or one of
+its regular inflections (`inflections`); a word of several tokens (`red-team`) matches those
 tokens in a row.
 """
 
 from __future__ import annotations
 
-import re
+import unicodedata
 from functools import cache
 from pathlib import Path
 
@@ -26,31 +26,85 @@ from evalratchet.config import Config
 from evalratchet.runners.command import BASE_ENV
 from evalratchet.seal import CLONE_DIR, TRIAL_DIR_PATTERN, scratch_base
 
-_TOKEN = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
-INFLECTIONS = ("", "s", "es", "d", "ed", "ing", "r", "er", "rs", "ers")
+_SIBILANT = ("s", "x", "z", "ch", "sh")
+_VOWELS = "aeiou"
+
+
+def _kind(ch: str) -> str:
+    """`u` an upper-case letter, `l` any other letter, `d` a digit, `` a separator."""
+    category = unicodedata.category(ch)
+    if category.startswith("L"):
+        return "u" if ch.isupper() else "l"
+    if category.startswith("N"):
+        return "d"
+    return ""
 
 
 def tokens(text: str) -> list[str]:
     """The lower-cased tokens of text, split at separators, case changes and digits."""
-    return [t.lower() for t in _TOKEN.findall(text)]
+    text = unicodedata.normalize("NFKC", text)
+    kinds = [_kind(ch) for ch in text]
+    out: list[str] = []
+    start = None
+    for i, kind in enumerate(kinds):
+        if not kind:
+            if start is not None:
+                out.append(text[start:i])
+                start = None
+            continue
+        if start is None:
+            start = i
+            continue
+        prev = kinds[i - 1]
+        nxt = kinds[i + 1] if i + 1 < len(kinds) else ""
+        boundary = (
+            (prev == "d") != (kind == "d")
+            or (prev == "l" and kind == "u")
+            or (prev == "u" and kind == "u" and nxt == "l")
+        )
+        if boundary:
+            out.append(text[start:i])
+            start = i
+    if start is not None:
+        out.append(text[start:])
+    return [t.lower() for t in out]
+
+
+def _doubles(word: str) -> bool:
+    """A short stressed ending whose last consonant doubles before a vowel suffix (`stop`)."""
+    return (
+        len(word) >= 3
+        and word[-1] not in _VOWELS + "wxy"
+        and word[-2] in _VOWELS
+        and word[-3] not in _VOWELS
+    )
 
 
 @cache
-def _forms(token: str) -> frozenset[str]:
-    stems = {token, token[:-1]} if token.endswith("e") else {token}
-    return frozenset(
-        stem + end
-        for stem in stems
-        for end in INFLECTIONS
-        if stem == token or end[:1] in ("e", "i")
-    )
+def inflections(word: str) -> frozenset[str]:
+    """The word and its regular inflections: plural or third person (`s`, `es` after a
+    sibilant), past (`ed`, `d` after a final `e`), present participle (`ing`, dropping a final
+    `e`), and agent noun with its plural (`er`, `ers`; `r`, `rs` after a final `e`). A final
+    consonant after a single vowel may double before `ed`, `ing` and `er` (`stopped`)."""
+    forms = {word, word + ("es" if word.endswith(_SIBILANT) else "s")}
+    if word.endswith("e"):
+        forms |= {word + "d", word + "r", word + "rs"}
+        if not word.endswith("ee"):
+            forms.add(word[:-1] + "ing")
+        else:
+            forms.add(word + "ing")
+        return frozenset(forms)
+    stems = {word, word + word[-1]} if _doubles(word) else {word}
+    for stem in stems:
+        forms |= {stem + "ed", stem + "ing", stem + "er", stem + "ers"}
+    return frozenset(forms)
 
 
 def _carries(want: list[str], have: list[str]) -> bool:
     n = len(want)
     if not n:
         return False
-    last = _forms(want[-1])
+    last = inflections(want[-1])
     return any(
         have[i : i + n - 1] == want[:-1] and have[i + n - 1] in last
         for i in range(len(have) - n + 1)

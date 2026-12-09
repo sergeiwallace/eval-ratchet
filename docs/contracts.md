@@ -161,15 +161,17 @@ Vocabulary blinding: `evalratchet admit` refuses (exit 2, naming the word and wh
 when a word from `[admission].vocabulary` not listed in `vocabulary_exempt` appears,
 case-insensitively and as a whole token, in material a trial can see: the prompt or `prompt_file`
 text, the `[command]` argv and `stdin_file` content, the fixture's file paths and contents, the
-trial's branch name, its working-directory path and its environment variable names. Text splits
-into tokens at every character that is not an ASCII letter or digit (so at spaces, punctuation,
-`_`, `-`, `.` and `/`), at a lower-to-upper case change (`TestRunner`), before the last capital
-of a capital run followed by a lower-case letter (`HTTPTest`), and between letters and digits. A
-token matches a word when it equals the word or a simple inflection of it: the word plus `s`,
-`es`, `d`, `ed`, `ing`, `r`, `er`, `rs` or `ers`, and for a word ending in `e` the same endings
-that start with a vowel after dropping that `e` (`scoring`). So `test` matches `tests`,
-`run_tests`, `TestRunner`, `testing` and `my-test.py`, and not `latest`, `contest` or
-`attestation`; `eval` matches `evals` but not `evaluation`, which a vocabulary lists itself if it
+trial's branch name, its working-directory path and its environment variable names. Text is
+NFKC normalized, then splits into tokens at every character that is not a Unicode letter or digit
+(so at spaces, punctuation, `_`, `-`, `.` and `/`), at a lower-to-upper case change
+(`TestRunner`), before the last capital of a capital run followed by a lower-case letter
+(`HTTPTest`), and between letters and digits; `testé` is one token. A token matches a word when it
+equals the word or a regular inflection of it: `s` (`es` after `s`, `x`, `z`, `ch` or `sh`), `ed`,
+`ing`, `er` and `ers`; after a final `e`, `d`, `r`, `rs` and `ing` with the `e` dropped
+(`scoring`); and a doubled final consonant after a single vowel before `ed`, `ing` and `er`
+(`stopped`). So `test` matches `tests`, `tested`, `run_tests`, `TestRunner`, `testing` and
+`my-test.py`, and not `latest`, `contest`, `attestation`, `testé`, `testd` or `testr`; `eval`
+matches `evals` but not `evaluation`, which a vocabulary lists itself if it
 should count. A word of several tokens (`red-team`) matches those tokens in a row. The contents
 of a `{repo, commit}` or `@self` clone are the system under test and are not checked. The engine
 names trial directories `<scratch_root>/w-<8 hex>` and leaves the clone on a detached HEAD, so its
