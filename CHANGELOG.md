@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Graders now read a trusted copy of the protected paths. After a trial's processes exit and
+  before any grader that reads the clone runs, the engine restores every `[integrity]
+  protected_paths` entry in a trial's clone of the config's repository from the run's sealed
+  template at the pinned commit, so a trial that rewrites, deletes or links away its check script
+  still gets the pinned script's verdict. The restore never follows a link the trial planted and
+  never writes outside the clone. A gone template, or a script a `command` grader runs that is
+  absent at the pinned commit, refuses the trial with exit 2. Each grader result records the
+  restored files in `restored_paths` (`{path, sha256}`) and, for a `command` grader, the files
+  its argv names that no protected path covers in `unprotected_paths`, a hint drawn from argv
+  only. `protected_paths` is the author's list of everything a grader depends on, so a file a
+  check script sources or imports must be listed. `exit_code` graders and `{ fixture }`
+  workspaces are graded as before.
+- Breaking: config load refuses (exit 2) a `protected_paths` entry holding a glob character
+  (`*`, `?`, `[`), one that is the repository root, and a symlink at or under a protected path
+  whose chain, resolved hop by hop, passes through or ends at a path no protected path inside the
+  repository covers. Before a run's first trial the engine checks the same at every arm's pinned
+  commit and refuses with exit 2.
+
 ## 0.2.1 (2026-12-09)
 
 Breaking changes, before 1.0:

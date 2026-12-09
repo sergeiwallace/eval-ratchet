@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import platform
+import posixpath
 import random
 import secrets
 import shutil
@@ -40,13 +41,24 @@ from evalratchet.records import (
     AdmissionReading,
     GraderResult,
     GraderSpec,
+    RestoredPath,
     RoundRecord,
     SuiteRun,
     canonical_json,
     sha256_text,
 )
 from evalratchet.sandbox import Protected
-from evalratchet.seal import SealStore, check_copy, resolve_commit, seal_store
+from evalratchet.seal import (
+    SealedClone,
+    SealStore,
+    check_copy,
+    covers,
+    pinned_paths,
+    pinned_plan,
+    resolve_commit,
+    restore_protected,
+    seal_store,
+)
 from evalratchet.store import Store, new_run_id
 
 ADMIT, HOLD = 0, 2
@@ -129,16 +141,116 @@ def read_admission(cfg: Config) -> AdmissionReading | None:
     return AdmissionReading(exit_code=out.returncode, output=text)
 
 
+def _reads_clone(g: GraderSpec) -> bool:
+    """Whether a grader reads the trial's clone; a plugin that does not say is taken to."""
+    if g.type == judges.JUDGE_TYPE:
+        return True
+    return bool(getattr(plugins.grader(g.type), "reads_clone", True))
+
+
+def _argv_paths(argv: Any) -> list[str]:
+    """The words of a grader's argv that can name a path inside the clone: relative, not an
+    option, not climbing out with `..`."""
+    found = []
+    for word in argv if isinstance(argv, list) else []:
+        if not isinstance(word, str) or not word or word.startswith("-") or word.startswith("/"):
+            continue
+        norm = posixpath.normpath(word)
+        if norm not in (".", "..") and not norm.startswith("../"):
+            found.append(norm)
+    return found
+
+
+@dataclass(frozen=True)
+class Restored:
+    """What the engine put back in a trial's clone before its graders read it."""
+
+    paths: list[RestoredPath] = field(default_factory=list)
+    unprotected: dict[int, list[str]] = field(default_factory=dict)  # by grader index
+
+
+def _is_config_repo(cfg: Config, source: str) -> bool:
+    if cfg.repo_root is None or "://" in source or source.startswith("git@"):
+        return False
+    return Path(source).resolve() == cfg.repo_root.resolve()
+
+
+def _restore_inputs(
+    cfg: Config, case: LoadedCase, source: str
+) -> tuple[list[str], list[str], dict[int, list[str]]] | None:
+    """(protected paths in the clone, those a `command` grader runs, each command grader's argv
+    paths by index), or None when the case is graded with no restore: a `{ fixture }`
+    workspace, or graders that do not read the clone."""
+    graders = case.record.graders
+    if case.record.workspace.fixture is not None or not any(_reads_clone(g) for g in graders):
+        return None
+    rels = cfg.clone_protected_paths() if _is_config_repo(cfg, source) else []
+    named = {
+        i: _argv_paths(g.spec.get("argv")) for i, g in enumerate(graders) if g.type == "command"
+    }
+    words = sorted({w for ws in named.values() for w in ws})
+    required = [w for w in words if any(covers(r, w) for r in rels)]
+    return rels, required, named
+
+
+def preflight_protected(prep: PreparedRun, seals: SealStore) -> None:
+    """Check the protected tree of every case's pinned commit before the run's first trial, so
+    a refusal (IntegrityRefused, exit 2) comes before any grader of any arm reads a clone."""
+    cfg = prep.cfg
+    seen: set[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = set()
+    for case in prep.cases:
+        if case.record.workspace.fixture is not None:
+            continue
+        source, commit = workspace_source(cfg, case, prep.harness_commit, seals)
+        inputs = _restore_inputs(cfg, case, source)
+        if inputs is None or not inputs[0]:
+            continue
+        rels, required, _ = inputs
+        key = (source, commit, tuple(rels), tuple(required))
+        if key in seen:
+            continue
+        seen.add(key)
+        tmpl = seals.template(
+            source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
+        )
+        pinned_plan(tmpl.path, commit, tmpl.exclude_paths, rels, required)
+
+
+def restore_clone(cfg: Config, case: LoadedCase, source: str, clone: SealedClone) -> Restored:
+    """Restore every protected path in a trial's clone of the config's repository from the
+    run's sealed template, and name the paths a `command` grader runs that nothing protects.
+
+    Raises IntegrityRefused (exit 2) when a restore cannot be done, so no grader runs. A
+    `{ fixture }` workspace, or a case whose graders do not read the clone, is graded as is.
+    """
+    inputs = _restore_inputs(cfg, case, source)
+    if inputs is None:
+        return Restored()
+    rels, required, named = inputs
+    words = sorted({w for ws in named.values() for w in ws})
+    paths = [RestoredPath(path=p, sha256=d) for p, d in restore_protected(clone, rels, required)]
+    present = pinned_paths(clone, [w for w in words if w not in required])
+    unprotected = {i: sorted({w for w in ws if w in present}) for i, ws in named.items()}
+    return Restored(paths, unprotected)
+
+
 def _grade(
-    case: LoadedCase, result: TrialResult, ws: TrialWorkspace, ctx: judges.JudgeContext | None
+    case: LoadedCase,
+    result: TrialResult,
+    ws: TrialWorkspace,
+    ctx: judges.JudgeContext | None,
+    restored: Restored,
 ) -> list[GraderResult]:
     """Every grader's result. A model judge's blocking flag is its own, set by its guard; a
-    plugin grader's is the case's flag and only a deterministic grader keeps it."""
+    plugin grader's is the case's flag and only a deterministic grader keeps it. Each result of
+    a grader that reads the clone names the files restored there before it ran."""
     results: list[GraderResult] = []
     for index, g in enumerate(case.record.graders):
+        reads = {"restored_paths": restored.paths} if _reads_clone(g) else {}
         if g.type == judges.JUDGE_TYPE:
             with telemetry.grade_span(g.type):
-                results += _judge(ctx, case, g, result, ws, index)
+                judged = _judge(ctx, case, g, result, ws, index)
+            results += [r.model_copy(update=reads) for r in judged]
             continue
         grader = plugins.grader(g.type)
         with telemetry.grade_span(g.type):
@@ -152,11 +264,10 @@ def _grade(
                     detail=f"grader error: {type(exc).__name__}",
                 )
         authority = bool(getattr(grader, "deterministic", False))
-        results.append(
-            res.model_copy(
-                update={"blocking": g.blocking and authority, "deterministic": authority}
-            )
-        )
+        update = {"blocking": g.blocking and authority, "deterministic": authority, **reads}
+        if restored.unprotected.get(index):
+            update["unprotected_paths"] = restored.unprotected[index]
+        results.append(res.model_copy(update=update))
     return results
 
 
@@ -359,10 +470,12 @@ def _run_sealed(
             settle(result)
             gradable = result.exit_state == "completed" and not result.refusal
             judging = None if stops else ctx  # a stopping round makes no further calls
-            grades = _grade(case, result, ws, judging) if gradable else []
+            # Every grader is unreachable until the restore has succeeded: it raises otherwise.
+            restored = restore_clone(cfg, case, source, clone) if gradable else Restored()
+            grades = _grade(case, result, ws, judging, restored) if gradable else []
             control = result.control
             control_grades = (
-                _grade(case, control, ws, judging)
+                _grade(case, control, ws, judging, restored)
                 if gradable and control is not None and control.exit_state == "completed"
                 else []
             )
@@ -711,6 +824,8 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
             stores = [spans.enter_context(seal_store()) for _ in preps]
             for p in preps:
                 spans.enter_context(telemetry.run_span(p.run.run_id, p.run.suite, p.run.arm))
+            for p, seals in zip(preps, stores, strict=True):
+                preflight_protected(p, seals)
             for index, (case_id, t) in enumerate(plan):
                 for p, cases, seals in zip(preps, by_id, stores, strict=True):
                     if logging_to != p.run.run_id:
@@ -791,6 +906,11 @@ def prepare_round(
 
 
 def execute_round(prep: PreparedRun, control: PreparedRun | None) -> SuiteRun:
+    """Run a round's suite, then its negative control. The control runs after, so its pinned
+    protected tree is checked before the round's first trial too, in a store of its own."""
+    if control is not None:
+        with seal_store() as seals:
+            preflight_protected(control, seals)
     (run,) = execute_runs([prep])
     if control is not None:
         execute_runs([control])
