@@ -295,13 +295,41 @@ def fix_reach(cfg: Config, prefix: list[str], agent_id: str | None = None) -> Ou
 
 def judge(cfg: Config, name: str) -> Outcome:
     """A configured judge's id, which changes whenever its prompt, model or parameters do."""
-    from evalratchet.judges import configured_id
+    from evalratchet.judges import blocking_refusals, configured_id
 
     spec = cfg.judge(name)
+    jid = configured_id(cfg, name)
+    refusals = blocking_refusals(cfg, jid)
     data = {
         "judge": name,
-        "judge_id": configured_id(cfg, name),
+        "judge_id": jid,
         "model": spec.model,
         "family": spec.family,
+        "blocking": {"allowed": not refusals, "refusals": refusals},
     }
-    return data, f"{name}: {data['judge_id']} ({spec.model}, family {spec.family})", EXIT_OK
+    lines = [f"{name}: {jid} ({spec.model}, family {spec.family})"]
+    lines.append("  blocking: " + ("allowed" if not refusals else "refused"))
+    lines += [f"    - {why}" for why in refusals]
+    return data, "\n".join(lines), EXIT_OK
+
+
+def calibrate(
+    cfg: Config,
+    judge: str,
+    labels: Path | None = None,
+    verdicts: Path | None = None,
+    run_ids: list[str] | None = None,
+) -> Outcome:
+    """Score a judge on a label set and record its JudgeCalibration (design T-3.2)."""
+    from evalratchet.calibrate import calibrate as run_calibration
+    from evalratchet.calibrate import report_text
+
+    data = run_calibration(cfg, judge, labels, verdicts, run_ids or ())
+    return data, report_text(data), EXIT_OK
+
+
+def review_revert(cfg: Config, comparison_id: str, outcome: str, by: str) -> Outcome:
+    from evalratchet.rounds import review_revert as review
+
+    cmp = review(cfg, comparison_id, outcome, by)
+    return cmp.model_dump(mode="json"), f"{comparison_id}: revert {outcome} by {by}", EXIT_OK

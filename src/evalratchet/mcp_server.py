@@ -141,6 +141,38 @@ def build_server(config: Path | None = None) -> MCPServer:
     def judge(name: str) -> CallToolResult:
         return _result(lambda: commands.judge(load(), name))
 
+    @server.tool(
+        description=(
+            "Score a model judge on a label set (default [judges] label_set) from its verdicts "
+            "file or recorded runs: TPR, TNR, Gwet's AC1, confusion counts, the false-revert "
+            "rate, proposed floors and whether it may block, as `calibrate --json` prints."
+        )
+    )
+    def calibrate(
+        judge: str,
+        labels: str | None = None,
+        verdicts: str | None = None,
+        run_ids: list[str] | None = None,
+    ) -> CallToolResult:
+        return _result(
+            lambda: commands.calibrate(
+                load(),
+                judge,
+                Path(labels) if labels else None,
+                Path(verdicts) if verdicts else None,
+                run_ids,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "Record a human's review of a reverted round: outcome upheld or overturned; by is a "
+            "human listed in [waivers] authorities."
+        )
+    )
+    def review_revert(comparison_id: str, outcome: str, by: str) -> CallToolResult:
+        return _result(lambda: commands.review_revert(load(), comparison_id, outcome, by))
+
     @server.tool(description="The loop-4 fix brief header, with the deterrence sentence verbatim.")
     def fix_brief() -> CallToolResult:
         return _result(commands.fix_brief)

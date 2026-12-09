@@ -287,8 +287,41 @@ def judge(
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Print a judge's id: a digest of its prompt text, model id and grading parameters."""
+    """Print a judge's id (a digest of its prompt text, model id and grading parameters) and
+    whether it may block, with every reason it may not."""
     _execute(as_json, lambda: commands.judge(_load(config), name))
+
+
+@app.command()
+def calibrate(
+    judge: Annotated[str, typer.Argument(help="A judge under [judges.models], or a judge id.")],
+    labels: Annotated[
+        Path | None, typer.Option("--labels", help="The label set (default: [judges] label_set).")
+    ] = None,
+    verdicts: Annotated[
+        Path | None, typer.Option("--verdicts", help="The judge's verdicts as JSONL.")
+    ] = None,
+    run: Annotated[
+        list[str] | None, typer.Option("--run", help="A run whose recorded verdicts to use.")
+    ] = None,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Score a judge on a label set: TPR, TNR, Gwet's AC1, the confusion counts, the
+    false-revert rate and the proposed floors. Records the JudgeCalibration."""
+    _execute(as_json, lambda: commands.calibrate(_load(config), judge, labels, verdicts, run))
+
+
+@app.command("review-revert")
+def review_revert(
+    comparison_id: Annotated[str, typer.Argument(help="The reverted round's comparison id.")],
+    outcome: Annotated[str, typer.Option("--outcome", help="upheld or overturned.")],
+    by: Annotated[str, typer.Option("--by", help="A human listed in [waivers] authorities.")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record a human's review of a revert; overturned reverts make the false-revert rate."""
+    _execute(as_json, lambda: commands.review_revert(_load(config), comparison_id, outcome, by))
 
 
 fix_app = typer.Typer(

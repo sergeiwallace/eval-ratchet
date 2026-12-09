@@ -32,6 +32,8 @@ _API = {
     "fix_gate": "evalratchet.integrity",
     "judge_id": "evalratchet.judges",
     "load_label_set": "evalratchet.calibrate",
+    "calibrate": "evalratchet.calibrate",
+    "review_revert": "evalratchet.rounds",
 }
 
 __all__ = ["__version__", *_API]

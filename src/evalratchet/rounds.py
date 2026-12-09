@@ -52,17 +52,44 @@ def useful_rounds(cfg: Config) -> dict[str, Any]:
     }
 
 
-def mark_useful(cfg: Config, comparison_id: str, by: str, reason: str) -> Comparison:
-    """Record that a human found this round useful; the mark survives a re-run of the pair."""
+def _require_human(cfg: Config, by: str) -> None:
     human = {a.id for a in cfg.waivers.authorities if a.kind == "human"}
     if by not in human:
         raise Refusal(f"{by!r} is not a human listed in [waivers] authorities")
-    if not reason.strip():
-        raise Refusal("give the decision this round informed (--reason)")
+
+
+def _round(cfg: Config, comparison_id: str) -> tuple[Store, Comparison]:
     store = Store(cfg.records_path)
     cmp = next((c for c in rounds(store) if c.comparison_id == comparison_id), None)
     if cmp is None:
         raise Refusal(f"no round {comparison_id!r} in {store.root}")
+    return store, cmp
+
+
+def review_revert(cfg: Config, comparison_id: str, outcome: str, by: str) -> Comparison:
+    """Record a human's review of a revert: upheld, or overturned as a false revert. The review
+    survives a re-run of the pair and feeds the false-revert rate calibration reports."""
+    if outcome not in ("upheld", "overturned"):
+        raise Refusal(f"--outcome must be upheld or overturned, not {outcome!r}")
+    _require_human(cfg, by)
+    store, cmp = _round(cfg, comparison_id)
+    if cmp.verdict != "revert":
+        raise Refusal(
+            f"round {comparison_id!r} has verdict {cmp.verdict!r}; only a revert is reviewed"
+        )
+    reviewed = cmp.model_copy(
+        update={"review_outcome": outcome, "reviewed_by": by, "reviewed_at": datetime.now(UTC)}
+    )
+    store.write_json(store.comparison_path(comparison_id), reviewed)
+    return reviewed
+
+
+def mark_useful(cfg: Config, comparison_id: str, by: str, reason: str) -> Comparison:
+    """Record that a human found this round useful; the mark survives a re-run of the pair."""
+    _require_human(cfg, by)
+    if not reason.strip():
+        raise Refusal("give the decision this round informed (--reason)")
+    store, cmp = _round(cfg, comparison_id)
     marked = cmp.model_copy(
         update={
             "useful": True,

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,8 +23,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from evalratchet.bounds import rate_lower_bound
-from evalratchet.errors import ConfigError, describe
+from evalratchet.bounds import failure_rate_upper_bound, rate_lower_bound
+from evalratchet.config import Config
+from evalratchet.errors import ConfigError, Refusal, describe
 from evalratchet.records import JudgeCalibration, Sha256, canonical_json, sha256_text
 from evalratchet.store import Store
 
@@ -318,3 +320,141 @@ def score(
         "excluded": excluded,
     }
     return record, counts
+
+
+# The report ---------------------------------------------------------------------------------
+
+PROPOSAL = (
+    "a proposal sized by this evidence; no judge blocks until [judges] policy_ref names an "
+    "approved policy and the judge meets its floors"
+)
+
+
+def false_revert_rate(cfg: Config) -> dict[str, Any]:
+    """Overturned reverts over reviewed reverts in the regression suites' rounds."""
+    from evalratchet.rounds import rounds
+
+    store = Store(cfg.records_path)
+    kinds = {s.name: s.kind for s in cfg.suites}
+    reverts = []
+    for cmp in rounds(store):
+        if cmp.verdict != "revert":
+            continue
+        try:
+            suite = store.read_suite_run(cmp.candidate_run_id).suite
+        except Refusal:
+            continue
+        if kinds.get(suite) == "regression":
+            reverts.append(cmp)
+    reviewed = [c for c in reverts if c.review_outcome in ("upheld", "overturned")]
+    overturned = sum(c.review_outcome == "overturned" for c in reviewed)
+    n = len(reviewed)
+    return {
+        "reverts": len(reverts),
+        "reviewed": n,
+        "overturned": overturned,
+        "upheld": n - overturned,
+        "rate": overturned / n if n else None,
+        "sample_size": n,
+        "rate_upper_bound": failure_rate_upper_bound(overturned, n, cfg.judges.confidence)
+        if n
+        else None,
+        "confidence": cfg.judges.confidence,
+    }
+
+
+def resolve_judge(cfg: Config, judge: str) -> str:
+    """A configured judge's current id, or `judge` itself when it is already an id."""
+    from evalratchet.judges import configured_id
+
+    if judge in cfg.judges.models:
+        return configured_id(cfg, judge)
+    if not re.match(ID, judge):
+        raise Refusal(f"{judge!r} is neither a judge under [judges.models] nor a judge id")
+    return judge
+
+
+def calibrate(
+    cfg: Config,
+    judge: str,
+    labels: Path | None = None,
+    verdicts: Path | None = None,
+    run_ids: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Score a judge on a label set, record the JudgeCalibration and return the report.
+
+    The judge's verdicts come from a verdicts file or from the recorded runs named, never both.
+    The label set defaults to `[judges] label_set`.
+    """
+    from evalratchet.judges import blocking_refusals
+
+    jid = resolve_judge(cfg, judge)
+    path = labels or cfg.label_set_path
+    if path is None:
+        raise Refusal("no label set: pass --labels or set [judges] label_set")
+    if (verdicts is None) == (not run_ids):
+        raise Refusal("give the judge's verdicts as a file (--verdicts) or as runs (--run)")
+    store = Store(cfg.records_path)
+    label_set = load_label_set(path)
+    found = (
+        load_observations(verdicts)
+        if verdicts is not None
+        else observations_from_runs(store, run_ids, jid)
+    )
+    if not any(o.judge_id == jid for o in found):
+        raise Refusal(f"no verdicts from {jid} to calibrate")
+    record, counts = score(label_set, found, jid, cfg.judges.confidence, cfg.judges.policy_ref)
+    store.write_calibration(record)
+    bounds = record.confidence_bounds
+    refusals = blocking_refusals(cfg, jid)
+    return {
+        "calibration": record.model_dump(mode="json"),
+        "counts": counts,
+        "proposed_floors": {
+            "status": PROPOSAL,
+            "sample_size": record.sample_size,
+            "positives": bounds["positives"],
+            "negatives": bounds["negatives"],
+            "confidence": bounds["confidence"],
+            "tpr_floor": bounds["tpr_lower_bound"],
+            "tnr_floor": bounds["tnr_lower_bound"],
+        },
+        "false_revert": false_revert_rate(cfg),
+        "blocking": {"allowed": not refusals, "refusals": refusals},
+    }
+
+
+def _num(value: float | None) -> str:
+    return "none" if value is None else f"{value:.3f}"
+
+
+def report_text(data: dict[str, Any]) -> str:
+    """The calibration report as plain text: no paths, prompts or transcript content."""
+    cal, counts, floors = data["calibration"], data["counts"], data["proposed_floors"]
+    bounds, revert = cal["confidence_bounds"], data["false_revert"]
+    pct = f"{bounds['confidence']:.0%}"
+    excluded = ", ".join(f"{why} {n}" for why, n in counts["excluded"].items())
+    anchors = "all classified" if cal["anchor_pass"] else "not all classified"
+    blocking = data["blocking"]
+    lines = [
+        f"calibration of {cal['judge_id']} on label set {cal['label_set_sha256'][:12]}",
+        f"  units {counts['units']} from {counts['labels']} labels: scored {counts['scored']} "
+        f"(each pair once), indeterminate {counts['indeterminate']}; excluded: {excluded}",
+        f"  confusion (positive = fail): tp {cal['tp']}, fp {cal['fp']}, tn {cal['tn']}, "
+        f"fn {cal['fn']}",
+        f"  TPR {_num(cal['tpr'])} (one-sided lower bound {_num(bounds['tpr_lower_bound'])} at "
+        f"{pct}), TNR {_num(cal['tnr'])} (lower bound {_num(bounds['tnr_lower_bound'])})",
+        f"  Gwet's AC1 {_num(cal['gwet_ac1'])}; reviewer ceiling "
+        f"{_num(cal['reviewer_ceiling_ac1'])} over {bounds['reviewer_pairs']} shared units; "
+        f"test-retest {_num(cal['test_retest_ac1'])} over {bounds['retest_pairs']} re-labelled "
+        "anchors",
+        f"  anchor items: {anchors} ({cal['anchor_set_version'][:19]})",
+        f"  false-revert rate: {revert['overturned']} overturned of {revert['reviewed']} "
+        f"reviewed reverts ({_num(revert['rate'])}), sample size {revert['sample_size']}",
+        f"  proposed floors, {floors['status']}: sample size {floors['sample_size']}, "
+        f"{floors['positives']} positives, {floors['negatives']} negatives, TPR floor "
+        f"{_num(floors['tpr_floor'])}, TNR floor {_num(floors['tnr_floor'])} at {pct}",
+        "  blocking: " + ("allowed" if blocking["allowed"] else "refused"),
+    ]
+    lines += [f"    - {why}" for why in blocking["refusals"]]
+    return "\n".join(lines)
