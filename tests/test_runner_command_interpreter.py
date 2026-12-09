@@ -225,3 +225,14 @@ def test_given_a_venv_whose_home_is_not_its_interpreters_base_when_a_command_tri
     (run,) = (tmp_path / "rec" / "runs").iterdir()
     stdout = (run / "artifacts" / "c1" / "1" / "stdout.txt").read_text(encoding="utf-8")
     assert "other-installation-secret" not in stdout
+
+
+@needs_bwrap
+def test_given_a_venv_whose_pyvenv_cfg_is_not_utf8_when_a_command_trial_runs_then_it_runs_without_a_base(
+    tmp_path: Path, prefix: Path
+) -> None:
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_bytes(b"home = \xff\xfe\n")
+    (venv / "bin" / "python3").symlink_to(prefix / "bin" / VERSION)
+    assert_passed(*run_python(tmp_path, venv / "bin", "import json"))

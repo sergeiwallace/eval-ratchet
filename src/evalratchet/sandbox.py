@@ -146,7 +146,7 @@ def _venv_home(prefix: Path) -> Path | None:
         return None
     try:
         lines = cfg.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     pairs = (line.partition("=") for line in lines)
     homes = [value.strip() for key, sep, value in pairs if sep and key.strip() == "home"]
