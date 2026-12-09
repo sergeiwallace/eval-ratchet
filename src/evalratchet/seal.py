@@ -113,6 +113,8 @@ class SealedClone:
     path: Path
     home: Path
     commit: str
+    exclude_paths: tuple[str, ...] = ()
+    purged: tuple[str, ...] = ()
 
 
 def _tree_objects(clone: Path, *paths: str) -> dict[str, str]:
@@ -248,6 +250,16 @@ def _new_base(scratch_root: Path | None, min_free_mb: int) -> Path:
         remove_tree(base)
         raise SealRefused(f"trial directory {base} is inside a repository")
     return base
+
+
+def check_copy(clone: SealedClone) -> None:
+    """Refuse a trial copy unless it still holds only the pinned commit and no excluded path.
+
+    Run before the trial sees the copy, and again after anything (an overlay) writes into it.
+    """
+    _check_excluded_absent(clone.path, clone.exclude_paths)
+    check_git_dir(clone.path)
+    verify_isolation(clone.path, clone.commit, list(clone.purged))
 
 
 def _check_excluded_absent(clone: Path, exclude_paths: tuple[str, ...]) -> None:
@@ -400,9 +412,9 @@ class SealStore:
             home = base / HOME_DIR
             _copy_template(tmpl.path, clone)
             home.mkdir()
-            _check_excluded_absent(clone, tmpl.exclude_paths)
-            verify_isolation(clone, commit, list(tmpl.purged))
-            yield SealedClone(base=base, path=clone, home=home, commit=commit)
+            made = SealedClone(base, clone, home, commit, tmpl.exclude_paths, tmpl.purged)
+            check_copy(made)
+            yield made
         finally:
             remove_tree(base)
 

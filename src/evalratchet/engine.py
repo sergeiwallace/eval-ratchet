@@ -46,7 +46,7 @@ from evalratchet.records import (
     sha256_text,
 )
 from evalratchet.sandbox import Protected
-from evalratchet.seal import SealStore, resolve_commit, seal_store
+from evalratchet.seal import SealStore, check_copy, resolve_commit, seal_store
 from evalratchet.store import Store, new_run_id
 
 ADMIT, HOLD = 0, 2
@@ -330,12 +330,20 @@ def _run_sealed(
         source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
     ) as clone:
         if overlay is not None:
+            named = [
+                rel
+                for rel in (*clone.exclude_paths, ".git")
+                if (overlay / rel).exists() or (overlay / rel).is_symlink()
+            ]
+            if named:
+                raise SealRefused(f"the overlay {overlay} writes {named[0]!r}, which is excluded")
             shutil.copytree(
                 overlay,
                 clone.path,
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns(OVERLAY_IGNORE),
             )
+            check_copy(clone)
         env = tuple(case.record.command.env) if case.record.command else ()
         ws = TrialWorkspace(
             path=clone.path,

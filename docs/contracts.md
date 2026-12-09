@@ -676,7 +676,8 @@ digest when it passes or the grader's code digest when it has none; a failing an
   `.git` must be a plain directory with no symlink, `objects/info/alternates`, `commondir` or
   `gitdir`, and a copy shares no inode with its template. The copy is checked again before the
   trial starts (no excluded path, only the pinned commit, no ref, no excluded object) and a copy
-  that fails refuses the trial. Copies are deleted after their trial and templates when the run
+  that fails refuses the trial. An admission solution copied over it may not hold an excluded
+  path or `.git`, and the copy is checked again after it lands. Copies are deleted after their trial and templates when the run
   ends, on error too; a directory that is still on disk after the delete is retried with its
   permissions restored refuses the round (exit 2), naming it. Templates are in every trial's
   protected read set (section 11.2), so a trial whose mounts expose one is refused. The Claude
