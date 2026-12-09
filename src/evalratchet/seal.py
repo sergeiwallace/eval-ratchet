@@ -578,6 +578,7 @@ def _write_at(name: str, dir_fd: int, data: bytes, mode: str) -> str:
         return hashlib.sha256(os.fsencode(os.readlink(name, dir_fd=dir_fd))).hexdigest()
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     with os.fdopen(os.open(name, flags, _FILE_MODES[mode], dir_fd=dir_fd), "wb") as out:
+        os.fchmod(out.fileno(), _FILE_MODES[mode])  # the pinned mode, not the umask's
         out.write(data)
     with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd),
                    "rb") as back:  # fmt: skip

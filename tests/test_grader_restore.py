@@ -415,3 +415,27 @@ def test_given_an_absent_protected_path_under_a_planted_parent_symlink_when_grad
     assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
     assert list(after) == ["check.sh"]
     assert after["check.sh"][2] == b"exit 0\n"
+
+
+def test_given_a_restrictive_umask_when_protected_files_are_restored_then_they_keep_their_pinned_modes(
+    tmp_path: Path,
+) -> None:
+    modes = 'test "$(stat -c %a check.sh)" = 755 && test "$(stat -c %a plain.txt)" = 644'
+    repo = Repo(
+        tmp_path,
+        {"check.sh": "exit 0\n", "plain.txt": "x\n"},
+        ["check.sh", "plain.txt"],
+        "true",
+        ["sh", "-c", modes],
+    )
+    (repo.root / "check.sh").chmod(0o755)
+    git(repo.root, "commit", "-qam", "executable")
+    repo.commit = git(repo.root, "rev-parse", "HEAD")
+
+    previous = os.umask(0o077)
+    try:
+        record = repo.record()
+    finally:
+        os.umask(previous)
+
+    assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
