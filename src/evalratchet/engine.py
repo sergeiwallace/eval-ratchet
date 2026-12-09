@@ -31,6 +31,7 @@ from evalratchet.errors import (
     SealRefused,
     describe,
 )
+from evalratchet.integrity import protected_targets
 from evalratchet.logging import bind_contextvars, get_logger, unbind_contextvars
 from evalratchet.protocols import Runner, RunnerIdentity, TrialResult, TrialSpec, TrialWorkspace
 from evalratchet.records import (
@@ -70,6 +71,12 @@ class TrialOutcome:
 
 def build_runner(cfg: Config, name: str) -> Runner:
     cls = plugins.runner_class(name)
+    if getattr(cls, "reach_checked", False) is not True:
+        raise ConfigError(
+            f"runner {name!r} does not declare reach_checked = True, so its trials would start "
+            "without the pre-trial reach check; a runner must launch every trial through "
+            "evalratchet.sandbox.wrap with the workspace's protected paths"
+        )
     try:
         return cls(cfg.runners.get(name, {}))
     except ValidationError as exc:
@@ -301,6 +308,7 @@ def _run_sealed(
             commit=commit,
             home=clone.home,
             case_dir=case.case_dir,
+            protected=protected_targets(cfg, case.case_dir),
         )
         with telemetry.trial_span(case.case_id, spec.trial, model):
             result = runner.run_trial(case.record, ws, spec)
@@ -606,6 +614,8 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
     from evalratchet.logging import close_run_log, open_run_log
 
     lead = preps[0]
+    for prep in preps:
+        prep.store.signer()  # the key exists before any trial, so the reach check covers it
     plan = [(c.case_id, t) for c, t in lead.order]
     for other in preps[1:]:
         if sorted(plan) != sorted((c.case_id, t) for c, t in other.order):
@@ -749,7 +759,6 @@ def _record_fields(
         "case_id": spec.case_id,
         "trial": spec.trial,
         "invocation_id": uuid.uuid4().hex,
-        "writer_id": None,
         "author_family": case.record.author.family,
         "seal_tier": key["seal_tier"],
         "dependence": {

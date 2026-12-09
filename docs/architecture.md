@@ -119,6 +119,57 @@ where every process runs as one user, the record chain proves integrity against 
 only; promotion re-runs the deciding comparison from pinned commits until a separate signing
 identity exists.
 
+The loop-4 controls (`evalratchet.integrity`, contract section 11) enforce that boundary at four
+points:
+
+1. Before a trial launches, a probe runs inside that trial's own bubblewrap sandbox, with its
+   exact mounts, and tries to write every protected path and read the record store and every
+   other sealed case. Any success, or a probe that cannot run, aborts the round before a grader
+   runs and before a record is written. Every built-in runner launches through the same
+   `sandbox.wrap`, the `command` runner included, and a host where bwrap cannot build a namespace
+   refuses the round. The engine refuses a runner plugin that does not declare `reach_checked`;
+   a plugin runs inside the engine's process, so that declaration guards against an omission,
+   not against hostile plugin code, which could rewrite the records directly.
+2. The runner signs each record (below), and `verify` refuses a missing, unknown or bad signature.
+3. A fix diff that touches a protected path is refused, and a verdict cannot be recorded on it.
+4. A fix ships only with a passing verdict on that exact diff (bound by the digest of its two
+   trees) from a verifier that is not its author and is a human or another model family; with
+   none it holds. It also holds until the author's launch, named by its digest, has a passing
+   recorded reach check. The engine records and enforces both; the consumer launches the agents.
+
+### Signing
+
+The runner signs each record's `record_sha256` with Ed25519 through the `cryptography` package
+(pyca), a core dependency. Options compared:
+
+| Option | Fit | Upkeep | Chosen |
+|---|---|---|---|
+| Ed25519 via `cryptography` | In-process, one call per record, no extra binary; already in the lock file through `mcp` | pyca, released monthly | Yes |
+| minisign | Needs the minisign binary on every host; one process per record | Small project, slow release cadence | No |
+| `ssh-keygen -Y sign` | OpenSSH is on most hosts, but one process and a temporary file per record | OpenSSH | No |
+| sigstore | Keyless signing needs an OIDC identity and network access per signature; built for release artifacts | Active | No |
+
+The key is 32 raw bytes, hex-encoded in `<records_dir>/keys/runner.key` (mode 0600), created by
+the first signed append; `records_dir` already resolves outside the repository and every trial
+mount, and the reach check proves no trial can read it. `keys/writers/<writer_id>.pub` lists every
+key this store has signed with, so a rotated key's older records still verify. Records written
+before signing carry no signature and `verify` refuses them like any other unsigned record: the
+signature is what the chain's integrity claim rests on, and a re-run regenerates the records.
+
+### Secret scanning of traces
+
+`evalratchet.traces` keeps allowlisted transcript fields and hashes the rest; every kept value is
+scanned with detect-secrets (Yelp), in the optional `traces` extra. Options compared:
+
+| Option | Licence | Fit | Upkeep | Chosen |
+|---|---|---|---|---|
+| detect-secrets | Apache-2.0 | A Python library with an in-process `scan_line`; installs with uv | Releases slowed (1.5 in 2024) but the plugin set covers the common credential formats | Yes |
+| gitleaks | MIT | The most active rule set, but a Go binary with no Python package; every host would need it on PATH | Very active | No |
+| trufflehog | AGPL-3.0 | Verifies found secrets against live services over the network; licence and network use both conflict with a library that must not call out | Active | No |
+
+The reader turns off detect-secrets' verification filter, so scanning never makes a network call.
+A missing extra refuses the read (exit 2) before the transcript is opened.
+
 ## Front ends
 
 The CLI (`evalratchet.cli`) and the MCP server (`evalratchet.mcp_server`, extra `mcp`) are two

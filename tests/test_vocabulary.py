@@ -180,23 +180,25 @@ def test_given_a_trial_when_it_runs_then_its_directory_and_history_carry_neutral
     out = tmp_path / "out"
     out.mkdir()
     cfg = write_config(root, tmp_path / "rec")
-    body = f"""
+    body = """
 prompt = "x"
 
 [command]
-argv = ["bash", "-c", "pwd > {out}/pwd.txt; git log --format=%an%ae%s > {out}/log.txt; git branch --show-current > {out}/branch.txt"]
+argv = ["bash", "-c", "pwd; echo ---; git log --format=%an%ae%s; echo ---; git branch --show-current"]
 
 [[graders]]
 type = "exit_code"
-spec = {{ equals = 0 }}
+spec = { equals = 0 }
 """
     write_case(root, "c1", body)
     result = cli("run", "--suite", "s", "--config", str(cfg))
     assert result.exit_code == 0, result.stderr
-    pwd = Path((out / "pwd.txt").read_text().strip())
+    art = tmp_path / "rec" / "runs" / result.stdout.strip() / "artifacts" / "c1" / "1"
+    pwd_text, log, branch = (art / "stdout.txt").read_text().split("---\n")
+    pwd = Path(pwd_text.strip())
     assert re.fullmatch(r"w-[0-9a-f]{8}", pwd.parent.name)
     words = ("eval", "test", "judge", "score", "candidate", "benchmark")
-    log = (out / "log.txt").read_text().lower()
+    log = log.lower()
     assert log.strip() and not any(w in log for w in words)
-    assert (out / "branch.txt").read_text().strip() == ""
+    assert branch.strip() == ""
     assert Store(tmp_path / "rec").read_records(result.stdout.strip())[0].outcome == "pass"

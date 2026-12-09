@@ -60,6 +60,7 @@ def cache_state(result: dict[str, Any] | None) -> str | None:
 
 
 class ClaudeCliRunner:
+    reach_checked = True  # it launches every trial through sandbox.wrap, so the reach check runs
     name = "claude-cli"
 
     def __init__(self, settings: dict[str, Any]) -> None:

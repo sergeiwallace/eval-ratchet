@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from evalratchet.records import EvalCase, GraderResult
+from evalratchet.sandbox import Protected
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,8 @@ class TrialWorkspace:
     commit: str
     home: Path
     case_dir: Path
+    # What the trial process must not reach; a sandboxed launch refuses to start without it.
+    protected: Protected | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,9 @@ class TrialResult:
 @runtime_checkable
 class Runner(Protocol):
     name: str
+    # True only when every trial launches through sandbox.wrap with workspace.protected, so the
+    # pre-trial reach check runs; the engine refuses a runner without it (contract 11.2).
+    reach_checked: bool
 
     def __init__(self, settings: dict[str, Any]) -> None: ...
 

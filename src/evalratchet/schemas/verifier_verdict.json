@@ -1,0 +1,98 @@
+{
+  "additionalProperties": false,
+  "description": "A second verifier's verdict on a loop-4 fix diff, bound to the diff by its digest.",
+  "properties": {
+    "author_family": {
+      "minLength": 1,
+      "title": "Author Family",
+      "type": "string"
+    },
+    "author_id": {
+      "minLength": 1,
+      "title": "Author Id",
+      "type": "string"
+    },
+    "base_commit": {
+      "title": "Base Commit",
+      "type": "string"
+    },
+    "detail": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Detail",
+      "type": "string"
+    },
+    "diff_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Diff Sha256",
+      "type": "string"
+    },
+    "head_commit": {
+      "title": "Head Commit",
+      "type": "string"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "fail"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "verdict_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Verdict Id",
+      "type": "string"
+    },
+    "verifier_family": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Verifier Family"
+    },
+    "verifier_id": {
+      "minLength": 1,
+      "title": "Verifier Id",
+      "type": "string"
+    },
+    "verifier_kind": {
+      "enum": [
+        "human",
+        "agent"
+      ],
+      "title": "Verifier Kind",
+      "type": "string"
+    }
+  },
+  "required": [
+    "verdict_id",
+    "diff_sha256",
+    "base_commit",
+    "head_commit",
+    "author_id",
+    "author_family",
+    "verifier_id",
+    "verifier_kind",
+    "verdict",
+    "recorded_at"
+  ],
+  "title": "VerifierVerdict",
+  "type": "object"
+}

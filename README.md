@@ -25,8 +25,9 @@ uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/ev
 ```
 
 Once evalratchet is published to PyPI the same install is `uv tool install 'evalratchet[mcp,otel]'`.
-The extras are optional: `mcp` for `evalratchet mcp`, `otel` for OTLP export, and `inspect` for
-the Inspect AI runner.
+The extras are optional: `mcp` for `evalratchet mcp`, `otel` for OTLP export, `inspect` for
+the Inspect AI runner, and `traces` for `evalratchet trace`. Every agent and command trial needs
+bubblewrap (`bwrap`) that can create a user namespace; a host without it refuses the round.
 
 ## Quick start
 
@@ -69,6 +70,24 @@ deployment in the last of these, and a slower tier of the verification loop.
 Everything is in one TOML file read at call time. The full schema, the case format, the runner and
 grader protocols and the record formats are in [docs/contracts.md](docs/contracts.md). The design
 rationale is in [docs/architecture.md](docs/architecture.md).
+
+## Fix agents that cannot game the suite
+
+When an agent writes a harness fix, the engine keeps it honest without trusting the agent:
+
+- `evalratchet fix brief` prints the brief header with the deterrence sentence the fix agent gets.
+- `evalratchet fix check BASE HEAD` refuses a diff that edits a case, grader, fixture, anchor,
+  sealed case or the config.
+- `evalratchet fix verdict` records a second reader's verdict on that exact diff, and `evalratchet
+  fix gate` ships the fix only when a reader who is not its author, and is a human or another
+  model family, passed it. With no such verdict the fix is held.
+- `evalratchet fix reach --agent-id ID -- PREFIX` probes the launch an analysis or fix agent
+  runs under and records the result with the launch's digest; you run it on your own launcher,
+  and `fix gate --launch-sha256` holds until the author's launch has passed it.
+- Every trial first proves, inside its own sandbox, that it cannot write the cases, graders or
+  records or read another sealed case; every record is signed by the runner.
+- `evalratchet trace` reads a trial's transcript as allowlisted fields and hashes, dropping any
+  span a secret scanner flags (extra `traces`).
 
 ## Agents and telemetry
 

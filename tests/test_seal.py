@@ -194,7 +194,7 @@ ENV_CASE = """
 prompt = "true"
 
 [command]
-argv = ["bash", "-c", "env | cut -d= -f1 | sort > names.txt; printf '%s' \\"$HOME\\" > home.txt; printf '%s' \\"$PWD\\" > pwd.txt; cp names.txt home.txt pwd.txt \\"$OUT\\"/"]
+argv = ["bash", "-c", "env | cut -d= -f1 | sort; echo ---; printf '%s\\n' \\"$HOME\\" \\"$PWD\\""]
 env = ["EVALRATCHET_ALLOWED", "OUT"]
 
 [[graders]]
@@ -216,7 +216,9 @@ def test_given_a_trial_when_it_runs_then_only_enumerated_environment_names_reach
     write_case(root, "c1", ENV_CASE)
     result = cli("run", "--suite", "s", "--config", str(cfg))
     assert result.exit_code == 0, result.stderr
-    names = set((out / "names.txt").read_text().split())
+    art = tmp_path / "rec" / "runs" / result.stdout.strip() / "artifacts" / "c1" / "1"
+    listing, _, places = (art / "stdout.txt").read_text().partition("---\n")
+    names = set(listing.split())
     assert "EVALRATCHET_ALLOWED" in names
     assert "EVALRATCHET_FAKE_PROVIDER_KEY" not in names
     assert names <= {
@@ -230,8 +232,7 @@ def test_given_a_trial_when_it_runs_then_only_enumerated_environment_names_reach
         "_",
         "OLDPWD",
     }
-    home = Path((out / "home.txt").read_text())
-    pwd = Path((out / "pwd.txt").read_text())
+    home, pwd = (Path(p) for p in places.split())
     assert home != Path.home() and home.parent == pwd.parent
     assert not pwd.exists(), "the clone must be removed after grading"
     assert not pwd.is_relative_to(root) and not pwd.is_relative_to(tmp_path / "rec")

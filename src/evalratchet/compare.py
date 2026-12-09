@@ -66,6 +66,7 @@ from evalratchet.records import (
     canonical_json,
     sha256_text,
 )
+from evalratchet.report import load as load_comparison
 from evalratchet.store import Store
 
 LATEST = "latest"
@@ -815,6 +816,66 @@ def _require_attempt_left(cfg: Config, store: Store, base: Arm, cand: Arm) -> No
         f"verdict stays {verdict}",
         details={"comparison_id": cid, "verdict": verdict},
     )
+
+
+NO_WAIVERS = waivers.WaiverCheck(filed=False, covered=frozenset(), refs=(), problems=())
+
+
+def rerun_comparison(cfg: Config, cid: str) -> dict[str, Any]:
+    """Re-execute a stored comparison's two arms from their pinned commits and decide again.
+
+    The stored records are not trusted (contract section 11.5): both arms run afresh over every
+    case at their recorded trial count, each from its recorded harness commit and artifact
+    digest, and a case whose comparability key the current config would not reproduce, its case
+    set included, refuses the re-run before any trial starts. Both stored runs' chains and
+    signatures are verified (`load_arm`) before any of their fields is read. The verdict comes
+    from the fresh runs alone, with no waiver applied; the stored comparison is left as it is.
+    """
+    store = Store(cfg.records_path)
+    stored = load_comparison(store, cid)
+    if not isinstance(stored, Comparison):
+        raise Refusal(f"{cid} was refused, so it decided nothing to re-run")
+    base = load_arm(store, stored.baseline_run_id, "baseline")
+    cand = load_arm(store, stored.candidate_run_id, "candidate")
+    if plugin_delta(base, cand):
+        raise Refusal(f"{cid} measures a plugin and decides no round, so it has nothing to re-run")
+    preps = []
+    for arm, name, dimension in (
+        (base, "baseline", None),
+        (cand, "candidate", cand.run.candidate_dimension),
+    ):
+        cases = sorted(arm.by_case)
+        first = arm.keys[cases[0]]
+        preps.append(
+            prepare_run(
+                cfg,
+                arm.run.suite,
+                name,
+                dimension,
+                arm.run.trial_count,
+                cases,
+                first["artifact_digest"],
+                first["harness_commit"],
+                purpose="rerun",
+                comparison_id=cid,
+                expect_keys=arm.keys,
+            )
+        )
+    b_run, c_run = execute_runs(preps)
+    fresh_base = load_arm(store, b_run.run_id, "baseline re-run")
+    fresh_cand = load_arm(store, c_run.run_id, "candidate re-run")
+    lists = classify(fresh_base, fresh_cand)
+    # A waiver names the stored runs, never these fresh ones, so none applies here.
+    verdict, promotable, _ = decide(lists, cand.run.split, NO_WAIVERS, set())
+    return {
+        "comparison_id": cid,
+        "stored_verdict": stored.verdict,
+        "verdict": verdict,
+        "promotable": promotable,
+        "agrees": verdict == stored.verdict,
+        "rerun_run_ids": [b_run.run_id, c_run.run_id],
+        **{name: [c.model_dump(mode="json") for c in found] for name, found in lists.items()},
+    }
 
 
 def _assess(

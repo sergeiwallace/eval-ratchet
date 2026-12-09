@@ -85,8 +85,8 @@ def test_given_a_config_that_no_longer_reproduces_an_arm_when_confirm_is_asked_t
     p = Project(tmp_path)
     base = p.run("baseline", p.base)
     cand = p.run("candidate", p.commit("exit 1\n"))
-    with p.cfg.open("a", encoding="utf-8") as fh:
-        fh.write("\n[runners.command]\ntimeout_s = 99\n")
+    text = p.cfg.read_text(encoding="utf-8")
+    p.cfg.write_text(text.replace("[runners.command]\n", "[runners.command]\ntimeout_s = 99\n"))
     before = set(p.store.run_ids())
 
     code, data = compare(p.cfg, base, cand, "--confirm")

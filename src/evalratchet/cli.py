@@ -252,13 +252,137 @@ def mark_useful(
 
 @app.command()
 def verify(
-    run_id: Annotated[str, typer.Argument(help="The run id.")],
-    rerun: Annotated[bool, typer.Option("--rerun", help="Re-execute from pinned commits.")] = False,
+    run_id: Annotated[str, typer.Argument(help="The run id, or with --rerun a comparison id.")],
+    rerun: Annotated[
+        bool, typer.Option("--rerun", help="Re-execute the comparison from its pinned commits.")
+    ] = False,
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Recompute a run's hash chain; exit 2 on any break."""
+    """Recompute a run's hash chain and signatures; exit 2 on any break.
+
+    With --rerun, run both arms of the comparison again; the exit code follows the new verdict.
+    """
     _execute(as_json, lambda: commands.verify(_load(config), run_id, rerun))
+
+
+@app.command()
+def trace(
+    run_id: Annotated[str, typer.Argument(help="The run id.")],
+    case: Annotated[str, typer.Option("--case", help="The case id.")],
+    trial: Annotated[int, typer.Option("--trial", help="The trial number.")] = 1,
+    allow: Annotated[
+        list[str] | None, typer.Option("--allow", help="Another field path to keep as a value.")
+    ] = None,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """A trial's transcript, redacted for loop-4 analysis (needs the traces extra)."""
+    _execute(as_json, lambda: commands.trace(_load(config), run_id, case, trial, allow))
+
+
+fix_app = typer.Typer(
+    no_args_is_help=True, help="Loop-4 fix controls: brief, diff check, verdicts."
+)
+app.add_typer(fix_app, name="fix")
+BaseArg = Annotated[str, typer.Argument(help="The commit the fix starts from.")]
+HeadArg = Annotated[str, typer.Argument(help="The commit holding the fix.")]
+AuthorId = Annotated[str, typer.Option("--author-id", help="Who wrote the fix diff.")]
+AuthorFamily = Annotated[
+    str, typer.Option("--author-family", help="The model family of the fix's author.")
+]
+
+
+@fix_app.command("brief")
+def fix_brief(as_json: JsonOpt = False) -> None:
+    """Print the loop-4 fix brief header with the deterrence sentence."""
+    _execute(as_json, commands.fix_brief)
+
+
+@fix_app.command("check")
+def fix_check(
+    base: BaseArg, head: HeadArg, config: ConfigOpt = None, as_json: JsonOpt = False
+) -> None:
+    """Exit 2, naming each path, when BASE..HEAD edits a case, grader, fixture or anchor."""
+    _execute(as_json, lambda: commands.check_fix_diff(_load(config), base, head))
+
+
+@fix_app.command("verdict")
+def fix_verdict(
+    base: BaseArg,
+    head: HeadArg,
+    author_id: AuthorId,
+    author_family: AuthorFamily,
+    verifier_id: Annotated[str, typer.Option("--verifier-id", help="Who read the diff.")],
+    verifier_kind: Annotated[str, typer.Option("--verifier-kind", help="human or agent.")],
+    verdict: Annotated[str, typer.Option("--verdict", help="pass or fail.")],
+    verifier_family: Annotated[
+        str | None, typer.Option("--verifier-family", help="The verifier's model family.")
+    ] = None,
+    detail: Annotated[str, typer.Option("--detail", help="Short reason.")] = "",
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record a second verifier's verdict on the fix diff BASE..HEAD."""
+    _execute(
+        as_json,
+        lambda: commands.record_verdict(
+            _load(config),
+            base,
+            head,
+            author_id,
+            author_family,
+            verifier_id,
+            verifier_kind,
+            verifier_family,
+            verdict,
+            detail,
+        ),
+    )
+
+
+@fix_app.command(
+    "reach", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def fix_reach(
+    ctx: typer.Context,
+    agent_id: Annotated[
+        str | None, typer.Option("--agent-id", help="Record the result for this agent's fix gate.")
+    ] = None,
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Exit 2 when an agent started by the launcher after `--` could read a sealed case.
+
+    Give the argv prefix the analysis or fix agent will run under, for example
+    `evalratchet fix reach --agent-id fixer -- bwrap --ro-bind / / --`; with none, this process
+    is probed. `fix gate` holds a fix until its author's launch has a recorded result.
+    """
+    _execute(as_json, lambda: commands.fix_reach(_load(config), list(ctx.args), agent_id))
+
+
+@fix_app.command("gate")
+def fix_gate(
+    base: BaseArg,
+    head: HeadArg,
+    author_id: AuthorId,
+    author_family: AuthorFamily,
+    launch_sha256: Annotated[
+        str,
+        typer.Option(
+            "--launch-sha256", help="The launch_sha256 `fix reach` printed for the author's launch."
+        ),
+    ],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Exit 0 to ship, 3 to hold (no independent verdict or reach check), 2 when refused."""
+    _execute(
+        as_json,
+        lambda: commands.fix_gate(
+            _load(config), base, head, author_id, author_family, launch_sha256
+        ),
+    )
 
 
 @app.command()

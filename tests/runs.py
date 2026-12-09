@@ -169,11 +169,14 @@ class Project:
     ) -> None:
         cases = cases or {("s", "guard"): "check.sh"}
         self.root = tmp_path / "p"
+        state = tmp_path / "state"
+        state.mkdir()
+        extra += f'\n[runners.command]\nrw_paths = ["{state}"]\n'
         self.cfg = write_config(self.root, tmp_path / "rec", extra=extra, suite_extra=suite_extra)
         for (suite, case_id), script in cases.items():
             write_case(self.root, case_id, script_case(script), workspace=SELF, suite=suite)
         self.store = Store(tmp_path / "rec")
-        self.counter = tmp_path / "count"
+        self.counter = state / "count"
         self.base = make_repo(self.root, {script: "exit 0\n" for script in cases.values()})
 
     def commit(self, script: str, name: str = "check.sh") -> str:

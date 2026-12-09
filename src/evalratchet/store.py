@@ -13,16 +13,20 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from evalratchet import signing
 from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import (
     Comparison,
+    ReachResult,
     RoundRecord,
     SuiteRun,
+    VerifierVerdict,
     canonical_json,
     record_digest,
     sha256_text,
 )
 
+TRANSCRIPT = "transcript.jsonl"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
@@ -52,6 +56,13 @@ class VerifyResult:
 class Store:
     def __init__(self, records_dir: Path) -> None:
         self.root = records_dir
+        self._signer: signing.Signer | None = None
+
+    def signer(self) -> signing.Signer:
+        """The runner's signing identity, created under keys/ on first use."""
+        if self._signer is None:
+            self._signer = signing.load_or_create(self.root)
+        return self._signer
 
     def run_dir(self, run_id: str) -> Path:
         return self.root / "runs" / _safe(run_id, "run id")
@@ -67,6 +78,11 @@ class Store:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    def transcript_path(self, run_id: str, case_id: str, trial: int) -> Path:
+        """Where a runner left a trial's transcript (not created here)."""
+        art = self.run_dir(run_id) / "artifacts" / _safe(case_id, "case id") / str(trial)
+        return art / TRANSCRIPT
+
     def ledger_path(self, round_id: str) -> Path:
         return self.root / "ledgers" / f"{_safe(round_id, 'round id')}.json"
 
@@ -75,6 +91,44 @@ class Store:
 
     def log_path(self, run_id: str) -> Path:
         return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
+
+    def reach_dir(self, agent_id: str) -> Path:
+        return self.root / "reach" / _safe(agent_id, "agent id")
+
+    def write_reach(self, result: ReachResult) -> Path:
+        return self.write_json(self.reach_dir(result.agent_id) / f"{result.result_id}.json", result)
+
+    def latest_reach(self, agent_id: str, launch_sha256: str) -> ReachResult | None:
+        """The agent's most recent `fix reach` result for that launch prefix, or None."""
+        folder = self.reach_dir(agent_id)
+        found = []
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                found.append(ReachResult.model_validate_json(path.read_text("utf-8")))
+            except ValidationError as exc:
+                raise ChainBroken(f"reach result {path.name} does not load: {exc}") from exc
+        found = [r for r in found if (r.agent_id, r.launch_sha256) == (agent_id, launch_sha256)]
+        return max(found, key=lambda r: (r.recorded_at, r.result_id), default=None)
+
+    def verdict_dir(self, diff_sha256: str) -> Path:
+        return self.root / "verdicts" / _safe(diff_sha256, "diff digest")
+
+    def write_verdict(self, verdict: VerifierVerdict) -> Path:
+        return self.write_json(
+            self.verdict_dir(verdict.diff_sha256) / f"{verdict.verdict_id}.json", verdict
+        )
+
+    def read_verdicts(self, diff_sha256: str) -> list[VerifierVerdict]:
+        folder = self.verdict_dir(diff_sha256)
+        if not folder.is_dir():
+            return []
+        verdicts = []
+        for path in sorted(folder.glob("*.json")):
+            try:
+                verdicts.append(VerifierVerdict.model_validate_json(path.read_text("utf-8")))
+            except ValidationError as exc:
+                raise ChainBroken(f"verdict {path.name} does not load: {exc}") from exc
+        return [v for v in verdicts if v.diff_sha256 == diff_sha256]
 
     def comparison_path(self, comparison_id: str) -> Path:
         return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.json"
@@ -149,12 +203,15 @@ class Store:
         return json.loads(lines[-1])["record_sha256"]
 
     def append_record(self, run_id: str, fields: dict[str, Any]) -> RoundRecord:
-        """Chain, validate and append one RoundRecord built from fields (no digests in fields)."""
+        """Chain, sign, validate and append one RoundRecord built from fields (no digests)."""
+        signer = self.signer()
         draft = {**fields, "run_id": run_id, "previous_record_sha256": self._last_digest(run_id)}
+        draft["writer_id"] = signer.writer_id
         draft["record_sha256"] = "0" * 64
         draft["signature"] = None
         payload = RoundRecord.model_validate(draft).model_dump(mode="json")
         payload["record_sha256"] = record_digest(payload)
+        payload["signature"] = signer.sign(payload["record_sha256"])
         record = RoundRecord.model_validate(payload)
         path = self.records_path(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -175,8 +232,9 @@ class Store:
         ]
 
     def verify(self, run_id: str) -> VerifyResult:
-        """Recompute the chain; raise ChainBroken on any missing link or changed payload."""
+        """Recompute the chain and every signature; raise ChainBroken on the first failure."""
         run = self.read_suite_run(run_id)
+        writers = signing.known_writers(self.root)
         path = self.records_path(run_id)
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
         expected_prev = genesis_digest(run_id)
@@ -193,6 +251,7 @@ class Store:
                 raise ChainBroken(f"{run_id}: line {lineno} breaks the chain (link missing)")
             if record_digest(payload) != record.record_sha256:
                 raise ChainBroken(f"{run_id}: line {lineno} payload digest changed")
+            _check_signature(run_id, lineno, record, writers)
             if record.record_id in seen:
                 raise ChainBroken(f"{run_id}: record {record.record_id} appears twice")
             seen.append(record.record_id)
@@ -204,3 +263,18 @@ class Store:
                 f"{run_id}: membership differs from the chain (missing {missing}, unlisted {extra})"
             )
         return VerifyResult(run_id=run_id, records=len(seen), state=run.state)
+
+
+def _check_signature(
+    run_id: str, lineno: int, record: RoundRecord, writers: dict[str, Any]
+) -> None:
+    where = f"{run_id}: line {lineno}"
+    if not record.signature:
+        raise ChainBroken(f"{where} has no signature (unsigned records are refused)")
+    if not record.writer_id:
+        raise ChainBroken(f"{where} has no writer identity")
+    key = writers.get(record.writer_id)
+    if key is None:
+        raise ChainBroken(f"{where} names writer {record.writer_id}, not a writer of this store")
+    if not signing.signature_valid(key, record.record_sha256, record.signature):
+        raise ChainBroken(f"{where} signature does not verify for writer {record.writer_id}")
