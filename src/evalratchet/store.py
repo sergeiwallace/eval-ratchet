@@ -14,7 +14,14 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from evalratchet.errors import ChainBroken, Refusal
-from evalratchet.records import RoundRecord, SuiteRun, canonical_json, record_digest, sha256_text
+from evalratchet.records import (
+    Comparison,
+    RoundRecord,
+    SuiteRun,
+    canonical_json,
+    record_digest,
+    sha256_text,
+)
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
@@ -74,6 +81,26 @@ class Store:
 
     def refusal_path(self, comparison_id: str) -> Path:
         return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.refused.json"
+
+    def plan_path(self, arms_key: str) -> Path:
+        return self.root / "plans" / f"{_safe(arms_key, 'arms key')}.json"
+
+    def reduction_path(self, arms_key: str) -> Path:
+        return self.root / "reductions" / f"{_safe(arms_key, 'arms key')}.json"
+
+    def read_comparison(self, path: Path) -> Comparison:
+        """A stored comparison; one that does not load, an older evalratchet's included, is
+        refused rather than skipped."""
+        try:
+            return Comparison.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            raise Refusal(
+                f"{path.name} does not load as a comparison of this evalratchet (an older one "
+                "wrote it, or it was edited); compare the pair again, or start a fresh records "
+                f"directory: {exc.error_count()} error(s), first at {first['loc']}: "
+                f"{first['msg']}"
+            ) from exc
 
     def waiver_dir(self, comparison_id: str) -> Path:
         return self.root / "waivers" / _safe(comparison_id, "comparison id")

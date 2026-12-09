@@ -14,7 +14,7 @@ from evalratchet.errors import ConfirmationCapReached
 from evalratchet.records import Comparison, PromotionRefused, require_promotable
 from evalratchet.store import Store
 from tests.helpers import cli
-from tests.runs import Project, compare, compare_project, fixture_run
+from tests.runs import Project, compare, compare_project, fixture_run, pair_key
 
 
 def test_given_a_seeded_regression_when_compared_then_it_holds_and_the_confirmation_run_reverts_it(
@@ -111,7 +111,7 @@ def test_given_a_confirmation_run_when_compared_then_a_regression_is_confirmed_o
     cfg, store = compare_project(tmp_path)
     fixture_run(store, "base", {"a": "ppp"})
     fixture_run(store, "cand", {"a": "pff"}, arm="candidate", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": "base__cand"}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "base-conf", {"a": "p" * 10}, minute=10, **conf)
     outcomes = "p" * candidate_passes + "f" * (10 - candidate_passes)
     fixture_run(store, "cand-conf", {"a": outcomes}, arm="candidate", minute=10, **conf)
@@ -130,7 +130,7 @@ def test_given_two_confirmation_attempts_with_mismatched_completion_when_compare
     cfg, store = compare_project(tmp_path)
     fixture_run(store, "base", {"a": "ppp"})
     fixture_run(store, "cand", {"a": "pff"}, arm="candidate", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": "base__cand"}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "b1", {"a": "p" * 10}, minute=10, confirmation_attempt="a1", **conf)
     fixture_run(store, "c1", {"a": "f" * 10}, arm="candidate", minute=10, confirmation_attempt="a1", **conf)  # fmt: skip
     fixture_run(store, "b2", {"a": "f" * 10}, minute=20, confirmation_attempt="a2", **conf)
@@ -155,7 +155,7 @@ def test_given_a_confirmed_improvement_when_compared_then_it_stays_an_improvemen
     cfg, store = compare_project(tmp_path)
     fixture_run(store, "base", {"a": "fff"})
     fixture_run(store, "cand", {"a": "ppp"}, arm="candidate", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": "base__cand"}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "base-conf", {"a": "f" * 10}, minute=10, **conf)
     fixture_run(store, "cand-conf", {"a": "p" * 10}, arm="candidate", minute=10, **conf)
     code, data = compare(cfg, "base", "cand")
@@ -169,7 +169,7 @@ def test_given_a_confirmation_run_that_does_not_reproduce_its_arm_when_compared_
     cfg, store = compare_project(tmp_path)
     fixture_run(store, "base", {"a": "ppp"})
     fixture_run(store, "cand", {"a": "pff"}, arm="candidate", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": "base__cand"}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "base-conf", {"a": "p" * 10}, minute=10, **conf)
     fixture_run(
         store, "cand-conf", {"a": "f" * 10}, arm="candidate", minute=10,
@@ -189,7 +189,7 @@ def test_given_a_candidate_kept_on_development_and_confirmed_regressing_on_seale
     fixture_run(store, "dev-cand", {"a": "ppp"}, arm="candidate", minute=5)
     fixture_run(store, "sealed-base", {"z": "ppp"}, split="sealed", suite="hidden")
     fixture_run(store, "sealed-cand", {"z": "fff"}, arm="candidate", minute=5, split="sealed", suite="hidden")  # fmt: skip
-    conf = {"purpose": "confirmation", "comparison_id": "sealed-base__sealed-cand"}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "sealed-base", "sealed-cand")}
     fixture_run(store, "sb-conf", {"z": "p" * 10}, minute=10, split="sealed", suite="hidden", **conf)  # fmt: skip
     fixture_run(store, "sc-conf", {"z": "f" * 10}, arm="candidate", minute=10, split="sealed", suite="hidden", **conf)  # fmt: skip
     loaded = load_config(cfg)
@@ -203,9 +203,6 @@ def test_given_a_candidate_kept_on_development_and_confirmed_regressing_on_seale
     assert json.loads(store.comparison_path("dev-base__dev-cand").read_text())["promotable"]
 
 
-CONF = {"purpose": "confirmation", "comparison_id": "base__cand"}
-
-
 def held(tmp_path: Path, extra: str = "") -> tuple[Path, Store]:
     cfg, store = compare_project(tmp_path, extra=extra)
     fixture_run(store, "base", {"a": "ppp"})
@@ -215,9 +212,10 @@ def held(tmp_path: Path, extra: str = "") -> tuple[Path, Store]:
 
 def attempt(store: Store, n: int, cand_failures: int, cand_state: str = "complete") -> None:
     a = f"attempt-{n}"
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     outcomes = "p" * (10 - cand_failures) + "f" * cand_failures
-    fixture_run(store, f"b{n}", {"a": "p" * 10}, minute=10 * n, confirmation_attempt=a, **CONF)
-    fixture_run(store, f"c{n}", {"a": outcomes}, arm="candidate", minute=10 * n, state=cand_state, confirmation_attempt=a, **CONF)  # fmt: skip
+    fixture_run(store, f"b{n}", {"a": "p" * 10}, minute=10 * n, confirmation_attempt=a, **conf)
+    fixture_run(store, f"c{n}", {"a": outcomes}, arm="candidate", minute=10 * n, state=cand_state, confirmation_attempt=a, **conf)  # fmt: skip
 
 
 def test_given_a_held_comparison_when_the_config_changes_then_its_confirmation_plan_stays_as_first_recorded(
@@ -227,7 +225,11 @@ def test_given_a_held_comparison_when_the_config_changes_then_its_confirmation_p
     code, first = compare(cfg, "base", "cand")
     assert code == 3
     plan = first["confirmation_plan"]
-    assert (plan["case_ids"], plan["trials_per_arm"], plan["max_attempts"]) == (["a"], 10, 1)
+    assert (plan["regression_case_ids"], plan["trials_per_arm"], plan["max_attempts"]) == (
+        ["a"],
+        10,
+        1,
+    )
     assert (plan["confidence"], plan["bound_confidence"]) == (0.95, pytest.approx(0.975))
     assert first["confirmation_attempts"] == []
 
@@ -321,3 +323,70 @@ def test_given_a_held_comparison_with_attempts_when_reported_then_the_markdown_s
     assert "bounds at 0.9875" in text
     assert "with probability at most 0.0500" in text
     assert "Attempts used: 1 of 2." in text
+
+
+def test_given_a_held_pair_with_its_cap_used_when_the_candidate_is_rerun_on_the_same_value_then_the_rerun_meets_the_same_plan_and_cap(
+    tmp_path: Path,
+) -> None:
+    cfg, store = held(tmp_path)
+    assert compare(cfg, "base", "cand")[0] == 3
+    attempt(store, 1, cand_failures=10, cand_state="invalid")
+    # A fresh run of the same candidate that happens to pass every trial.
+    fixture_run(store, "cand2", {"a": "ppp"}, arm="candidate", minute=30)
+
+    code, data = compare(cfg, "base", "cand2")
+    assert (code, data["verdict"]) == (3, "hold-for-confirmation")
+    assert [(c["case_id"], c["status"]) for c in data["regressions"]] == [("a", "suspected")]
+    assert data["confirmation_attempts"] == ["attempt-1"]
+    assert data["arms_key"] == pair_key(store, "base", "cand")
+    code, data = compare(cfg, "base", "cand2", "--confirm")
+    assert code == 2
+    assert "allows 1 attempt(s)" in data["error"]
+
+
+def test_given_a_comparison_an_older_evalratchet_wrote_when_reported_or_counted_then_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    cfg, store = held(tmp_path)
+    assert compare(cfg, "base", "cand")[0] == 3
+    path = store.comparison_path("base__cand")
+    old = json.loads(path.read_text())
+    for field in ("arms_key", "confirmation_plan", "confirmation_attempts", "reduction"):
+        old.pop(field, None)
+    path.write_text(json.dumps(old))
+
+    result = cli("report", "--compare", "base__cand", "--config", str(cfg))
+    assert result.exit_code == 2
+    assert "does not load as a comparison of this evalratchet" in result.stderr
+    result = cli("rounds", "--config", str(cfg))
+    assert result.exit_code == 2
+    assert "base__cand.json does not load" in result.stderr
+
+
+def test_given_a_capped_pair_with_a_negative_control_when_confirm_asks_again_then_exit_2_and_no_file_under_the_records_directory_changes(
+    tmp_path: Path,
+) -> None:
+    cfg, store = compare_project(tmp_path, extra='\n[[suites]]\nname = "ctl"\n')
+    text = cfg.read_text().replace('name = "s"\n', 'name = "s"\nnegative_control = "ctl"\n', 1)
+    cfg.write_text(text)
+    fixture_run(store, "ctl-base", {"u": "ppp"}, suite="ctl")
+    fixture_run(store, "ctl-cand", {"u": "ppp"}, arm="candidate", suite="ctl", minute=5)
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "pff"}, arm="candidate", minute=5, negative_control_run_id="ctl-cand")  # fmt: skip
+    assert compare(cfg, "base", "cand")[0] == 3
+    attempt(store, 1, cand_failures=10, cand_state="invalid")
+    assert compare(cfg, "base", "cand")[0] == 3
+
+    def snapshot() -> dict[str, tuple[bytes, int]]:
+        root = tmp_path / "rec"
+        return {
+            str(f.relative_to(root)): (f.read_bytes(), f.stat().st_mtime_ns)
+            for f in sorted(root.rglob("*"))
+            if f.is_file()
+        }
+
+    before = snapshot()
+    code, data = compare(cfg, "base", "cand", "--confirm")
+    assert code == 2
+    assert "allows 1 attempt(s)" in data["error"]
+    assert snapshot() == before

@@ -10,7 +10,7 @@ import pytest
 
 from evalratchet.records import Comparison, PromotionRefused, require_promotable
 from tests.helpers import cli
-from tests.runs import Project, compare, compare_project, fixture_run
+from tests.runs import Project, compare, compare_project, fixture_run, pair_key
 
 CONTROL = '\n[[suites]]\nname = "ctl"\ntrials = 2\n'
 CASES = {("s", "guard"): "check.sh", ("ctl", "unrelated"): "other.sh"}
@@ -113,7 +113,7 @@ def test_given_a_kept_candidate_with_two_clauses_when_compared_with_confirm_then
 ) -> None:
     p, base, cand, _ = ablation_project(tmp_path)
     code, data = compare(p.cfg, base, cand)
-    assert (code, data["verdict"]) == (0, "keep")
+    assert (code, data["verdict"], data["promotable"]) == (3, "keep-provisional", False)
     assert [(e["clause_id"], e["run_id"]) for e in data["ablation"]] == [
         ("fix-b", None),
         ("note", None),
@@ -174,7 +174,7 @@ def test_given_a_named_reduced_candidate_when_it_keeps_against_the_same_baseline
     assert (reduction["dead_clause_ids"], reduction["verdict"]) == (["note"], "keep")
     reduced = p.store.read_suite_run(reduction["run_id"])
     assert (reduced.reduction_of, reduced.purpose, reduced.arm) == (
-        f"{base}__{cand}",
+        data["arms_key"],
         "round",
         "candidate",
     )
@@ -203,6 +203,66 @@ def test_given_a_reduced_candidate_that_regresses_when_confirmed_then_the_keep_s
     assert (code, data["verdict"], data["promotable"]) == (3, "keep-provisional", False)
     assert data["reduction"]["verdict"] == "revert"
     assert p.store.read_suite_run(cand).state == "complete"
+    entries = {e["clause_id"]: e for e in data["ablation"]}
+    assert entries["note"]["refuted_by"] == data["reduction"]["comparison_id"]
+    assert entries["fix-b"]["refuted_by"] is None
+
+    text = cli("report", "--compare", f"{base}__{cand}", "--format", "markdown", "--config", str(p.cfg)).stdout  # fmt: skip
+    assert "not dead: the reduced candidate regressed" in text
+    assert "so `note` are not dead" in text
+
+
+def test_given_a_pinned_reduced_candidate_when_the_config_names_another_then_it_is_refused_and_nothing_launches(
+    tmp_path: Path,
+) -> None:
+    p, base, cand, commits = ablation_project(tmp_path)
+    name_reduced(p, commits["without_note"])
+    assert compare(p.cfg, base, cand, "--confirm")[1]["verdict"] == "keep"
+    text = p.cfg.read_text()
+    pinned, other = (f'reduced = "{commits[n]}"' for n in ("without_note", "without_fix"))
+    p.cfg.write_text(text.replace(pinned, other))
+    before = set(p.store.run_ids())
+
+    code, data = compare(p.cfg, base, cand, "--confirm")
+    assert (code, data["verdict"], data["promotable"]) == (3, "keep-provisional", False)
+    assert any("was pinned when the reduction first ran" in r for r in data["refusals"])
+    assert set(p.store.run_ids()) == before
+
+
+def test_given_a_reduced_candidate_that_is_the_candidate_itself_when_confirmed_then_it_is_refused_and_nothing_launches(
+    tmp_path: Path,
+) -> None:
+    p, base, cand, commits = ablation_project(tmp_path)
+    assert compare(p.cfg, base, cand, "--confirm")[1]["verdict"] == "keep-provisional"
+    name_reduced(p, commits["candidate"])
+    before = set(p.store.run_ids())
+
+    code, data = compare(p.cfg, base, cand, "--confirm")
+    assert (code, data["verdict"]) == (3, "keep-provisional")
+    assert any("is the candidate itself" in r for r in data["refusals"])
+    assert set(p.store.run_ids()) == before
+    assert not p.store.reduction_path(data["arms_key"]).exists()
+
+
+def test_given_a_clause_with_no_ablation_run_when_the_others_change_verdicts_then_the_keep_stays_provisional(
+    tmp_path: Path,
+) -> None:
+    extra = '\n[ablation]\nclauses = [{ id = "x", without = "x" }, { id = "y", without = "y" }]\n'
+    cfg, store = compare_project(tmp_path, extra=extra)
+    fixture_run(store, "base", {"a": "ppp"})
+    fixture_run(store, "cand", {"a": "ppp"}, arm="candidate", minute=5)
+    abl = {"purpose": "ablation", "arms_key": pair_key(store, "base", "cand")}
+    fixture_run(store, "x-run", {"a": "fff"}, minute=10, ablation_clause="x", **abl)
+
+    code, data = compare(cfg, "base", "cand")
+    assert (code, data["verdict"], data["promotable"]) == (3, "keep-provisional", False)
+    assert data["reduction"] is None
+    text = cli("report", "--compare", "base__cand", "--format", "markdown", "--config", str(cfg)).stdout  # fmt: skip
+    assert "clause(s) `y` have no leave-one-out result yet" in text
+
+    fixture_run(store, "y-run", {"a": "fff"}, minute=20, ablation_clause="y", **abl)
+    code, data = compare(cfg, "base", "cand")
+    assert (code, data["verdict"], data["promotable"]) == (0, "keep", True)
 
 
 def test_given_fewer_than_two_clauses_or_a_held_verdict_when_compared_then_no_ablation_applies(
@@ -250,7 +310,7 @@ def test_given_two_complete_ablation_runs_of_one_clause_when_compared_then_the_f
     cfg, store = compare_project(tmp_path, extra=extra)
     fixture_run(store, "base", {"a": "ppp"})
     fixture_run(store, "cand", {"a": "ppp"}, arm="candidate", minute=5)
-    abl = {"purpose": "ablation", "comparison_id": "base__cand"}
+    abl = {"purpose": "ablation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "x-first", {"a": "ppp"}, minute=10, ablation_clause="x", **abl)
     fixture_run(store, "x-rerun", {"a": "fff"}, minute=20, ablation_clause="x", **abl)
     fixture_run(store, "y-run", {"a": "fff"}, minute=10, ablation_clause="y", **abl)

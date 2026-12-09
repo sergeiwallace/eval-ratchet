@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from evalratchet.store import Store
-from tests.runs import compare, compare_project, fixture_run
+from tests.runs import compare, compare_project, fixture_run, pair_key
 
 AUTHORITIES = '\n[waivers]\nauthorities = [{ id = "maintainer", kind = "human" }, { id = "bot", kind = "agent" }]\n'
 CID = "base__cand"
@@ -20,7 +20,7 @@ def confirmed_regression(store: Store, outcome: str = "f", split: str = "develop
     """A regression on case a that the stored confirmation pair confirms."""
     fixture_run(store, "base", {"a": "ppp", "b": "ppp"}, split=split)
     fixture_run(store, "cand", {"a": "pp" + outcome, "b": "ppp"}, arm="candidate", minute=5, split=split)  # fmt: skip
-    conf = {"purpose": "confirmation", "comparison_id": CID, "split": split}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand"), "split": split}
     fixture_run(store, "base-conf", {"a": "p" * 10}, minute=10, **conf)
     fixture_run(store, "cand-conf", {"a": outcome * 10}, arm="candidate", minute=10, **conf)
 
@@ -101,7 +101,7 @@ def test_given_a_waived_regression_when_promotability_is_decided_then_the_grader
     cfg, store = compare_project(tmp_path, extra=AUTHORITIES)
     fixture_run(store, "base", {"a": "ppp"})
     fixture_run(store, "cand", {"a": "ppf"}, arm="candidate", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": CID}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "base-conf", {"a": "p" * 10}, minute=10, **conf)
     fixture_run(store, "cand-conf", {"a": "f" * 10}, arm="candidate", minute=10, graders=graders, **conf)  # fmt: skip
     file_waiver(store, waiver())

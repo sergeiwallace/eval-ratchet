@@ -36,7 +36,7 @@ def load(store: Store, comparison_id: str) -> Comparison | ComparisonRefusal:
     path = store.comparison_path(comparison_id)
     if not path.is_file():
         raise Refusal(f"no comparison {comparison_id!r} in {store.root}")
-    return Comparison.model_validate_json(path.read_text(encoding="utf-8"))
+    return store.read_comparison(path)
 
 
 def _bound(store: Store, run_id: str, case_id: str) -> str:
@@ -66,11 +66,12 @@ def _plan(cmp: Comparison) -> list[str]:
         "",
         "#### Confirmation plan",
         "",
-        f"Fixed when the comparison first held: {plan.trials_per_arm} trials per arm over {cases}, "
-        f"at most {plan.max_attempts} attempt(s). Each attempt compares one-sided Clopper-Pearson "
-        f"bounds at {plan.bound_confidence:.4f}, so a case with no real change is confirmed in "
-        f"any attempt with probability at most {1 - plan.confidence:.4f}. A case is cleared only "
-        "after every allowed attempt completes without confirming it.",
+        f"Fixed when these arms first held, whatever runs of them are compared: "
+        f"{plan.trials_per_arm} trials per arm over {cases}, at most {plan.max_attempts} "
+        f"attempt(s). Each attempt compares one-sided Clopper-Pearson bounds at "
+        f"{plan.bound_confidence:.4f}, so a case with no real change is confirmed in any attempt "
+        f"with probability at most {1 - plan.confidence:.4f}. A case is cleared only after every "
+        "allowed attempt has run it without confirming it.",
         "",
         f"Attempts used: {len(cmp.confirmation_attempts)} of {plan.max_attempts}.",
     ]
@@ -106,7 +107,26 @@ def _reduction(cmp: Comparison) -> list[str]:
             f"Missing: the reduced candidate `{r.run_id}` has verdict {r.verdict or 'none'} "
             f"(`{r.comparison_id}`), not a keep."
         )
+    refuted = [a.clause_id for a in cmp.ablation or [] if a.refuted_by]
+    if refuted:
+        names = ", ".join(f"`{c}`" for c in refuted)
+        lines.append(
+            f"Refuted: the reduced candidate confirmed a regression, so {names} are not dead; "
+            "the candidate needs them."
+        )
     return lines
+
+
+def _undecided(cmp: Comparison) -> list[str]:
+    undecided = [a.clause_id for a in cmp.ablation or [] if a.verdict_changed is None]
+    if not undecided or cmp.verdict != "keep-provisional":
+        return []
+    names = ", ".join(f"`{c}`" for c in undecided)
+    return [
+        "",
+        f"This keep is provisional and not promotable: clause(s) {names} have no leave-one-out "
+        "result yet; run `compare --confirm` to launch them.",
+    ]
 
 
 def _money(value: float | None) -> str:
@@ -229,9 +249,12 @@ def render(store: Store, comparison_id: str) -> str:
                 result = "not run"
             elif a.verdict_changed:
                 result = "changes " + ", ".join(f"`{c}`" for c in a.changed_case_ids)
+            elif a.refuted_by:
+                result = f"not dead: the reduced candidate regressed (`{a.refuted_by}`)"
             else:
                 result = "dead: removing it changed no case verdict"
             lines.append(f"| `{a.clause_id}` | {result} |")
+        lines += _undecided(cmp)
     lines += _reduction(cmp)
     lines += ["", "#### Refusals", ""]
     problems = [*cmp.refusals, *(f"waiver {p}" for p in cmp.waiver_problems)]
