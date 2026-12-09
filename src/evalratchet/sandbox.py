@@ -134,10 +134,44 @@ def forbidden(protected: Protected | None) -> tuple[Path, ...]:
 INTERPRETER_NAMES = ("python", "python3*", "pypy*")
 
 
+def _python_named(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in INTERPRETER_NAMES)
+
+
 def _interpreter(path: Path) -> bool:
     """The file path resolves to is named like a Python interpreter."""
-    name = Path(os.path.realpath(path)).name
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in INTERPRETER_NAMES)
+    return _python_named(Path(os.path.realpath(path)).name)
+
+
+def python_shim(name: str, path: Path) -> str | None:
+    """Why executable `name`, found at path, is a script standing in for Python, or None.
+
+    It is one when `name` or the file path resolves to is named like a Python interpreter and
+    that file starts with `#!`. The shim is never run or followed: what it starts depends on the
+    trial's environment and working directory, so its target cannot be mounted ahead of time.
+    """
+    real = Path(os.path.realpath(path))
+    if not (_python_named(Path(name).name) or _python_named(real.name)):
+        return None
+    try:
+        with real.open("rb") as fh:
+            head = fh.readline(256)
+    except OSError:
+        return None
+    if not head.startswith(b"#!"):
+        return None
+    shebang = head.decode("utf-8", "replace").strip()
+    return f"{name} resolves to {real}, a script ({shebang}), not a Python interpreter"
+
+
+def refuse_python_shims(shims: list[str], who: str, fixes: str) -> None:
+    """Refuse before any trial when an executable the trial starts is a Python shim script."""
+    if shims:
+        raise EnvironmentRefused(
+            f"{who}: {'; '.join(shims)}. The trial sandbox mounts an interpreter's installation "
+            f"only for the interpreter itself, so whatever the shim starts would be missing. "
+            f"{fixes}"
+        )
 
 
 def _regular(path: Path) -> bool:
