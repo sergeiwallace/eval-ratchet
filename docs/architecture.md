@@ -44,14 +44,15 @@ flowchart LR
 
 | Part | Adopted | Built here, and why |
 |---|---|---|
-| Trial execution for agents | Inspect AI (with Inspect SWE's Claude Code and Codex agents), Claude Code's `claude plugin eval`, headless agent CLIs | Thin adapters only |
+| Trial execution for agents | Inspect AI (the `inspect` runner: a case's task, one epoch per trial), Claude Code's `claude plugin eval`, headless agent CLIs | Thin adapters only |
 | Deterministic trials | Python `subprocess` | The `command` runner |
 | Sandboxing | git (single-commit clones), bubblewrap, Claude Code's `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` | Orchestration: the trial sandbox around the agent, the shell guard around its shells, the negative probes |
 | Records and schemas | pydantic v2, JSON Schema | The record fields, the hash chain |
 | CLI | typer | Commands and exit codes |
-| MCP server | the official `mcp` Python SDK (FastMCP) | Tool wrappers over the Python API |
+| MCP server | the official `mcp` Python SDK (`MCPServer`, formerly FastMCP) | Tool wrappers over `evalratchet.commands`, the module the CLI calls |
+| Agent plugin | Claude Code plugins (manifest, skills, `.mcp.json`, `claude plugin eval`) | One skill and the server registration |
 | Logs | structlog | Bound fields |
-| Telemetry | OpenTelemetry API, SDK and OTLP exporter | Span names and attributes |
+| Telemetry | OpenTelemetry API, SDK, batch span processor and OTLP/HTTP exporter; the GenAI semantic conventions' `gen_ai.request.model` | Span names and attributes, one warning on a failed export |
 | Plugins | Python entry points | Two groups |
 | Comparator, bounds, budget ledger, admission, calibration | none found that implements them | All of it: these are the gaps |
 
@@ -62,3 +63,13 @@ graders, fixtures, anchors, the sealed split, the record store or the signing ke
 where every process runs as one user, the record chain proves integrity against trial processes
 only; promotion re-runs the deciding comparison from pinned commits until a separate signing
 identity exists.
+
+## Front ends
+
+The CLI (`evalratchet.cli`) and the MCP server (`evalratchet.mcp_server`, extra `mcp`) are two
+front ends over one module, `evalratchet.commands`: each command loads the config at call time,
+calls the engine and returns the payload that `--json` prints and the tool returns. The Claude
+Code plugin in `plugins/claude-code/` registers the MCP server and carries a skill that tells an
+agent the order of operations (validate, run, report, verify). Optional extras (`mcp`, `otel`,
+`inspect`) are imported only by the code that needs them, and a missing one is refused with the
+install line.

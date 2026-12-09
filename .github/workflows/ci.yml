@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # The required check: every extra installed, so the MCP, OTLP and Inspect tests run.
   ci:
     runs-on: ubuntu-latest
     steps:
@@ -27,3 +28,21 @@ jobs:
       - run: uv run ruff check src tests scripts
       - run: uv run pytest
       - run: python3 scripts/hygiene.py
+
+  # No extras: core imports and every test that needs no extra must pass, and each missing
+  # extra must be refused with its install line.
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+      - name: Configure git identity for test repositories
+        run: |
+          git config --global user.name "evalratchet-ci"
+          git config --global user.email "ci@example.invalid"
+      - name: Install bubblewrap for the agent-trial sandbox tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+      - run: uv sync
+      - run: uv run pytest
