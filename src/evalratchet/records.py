@@ -29,7 +29,7 @@ DETAIL_MAX = 500
 TRACE_REF_MAX = 1024
 _TRACE_REF = re.compile(r"^(?:sha256:[0-9a-f]{64}|[^\s\x00]+)$")
 
-NON_PROMOTABLE_VERDICTS = ("revert", "hold-for-confirmation", "waiver-pending")
+NON_PROMOTABLE_VERDICTS = ("revert", "hold-for-confirmation", "waiver-pending", "keep-provisional")
 
 
 class Record(BaseModel):
@@ -194,6 +194,10 @@ class SuiteRun(Record):
     # arms from two attempts never pair.
     confirmation_attempt: str | None = None
     control_of: str | None = None  # for a no-plugin arm (`<run_id>-without`): its with-arm run
+    # For a confirmation or ablation run: the arms key of the comparison it serves. For a
+    # reduced candidate, `reduction_of`: the arms key whose dead clauses it leaves out.
+    arms_key: str | None = None
+    reduction_of: str | None = None
 
 
 # RoundRecord ----------------------------------------------------------------------------------
@@ -325,6 +329,60 @@ class AblationEntry(Strict):
     run_id: str | None  # null until the leave-one-out run exists
     verdict_changed: bool | None  # false: removing the clause changed no case verdict (dead)
     changed_case_ids: list[str] = Field(default_factory=list)
+    # The reduced candidate's comparison when it confirmed a regression: the clause is not dead.
+    refuted_by: str | None
+
+
+class ConfirmationPlan(Strict):
+    """Fixed for an arms key when a comparison first finds a suspected case; a later config
+    change, or a rerun of either arm, leaves it. A case suspected later is appended, and every
+    planned case stays suspected in each later comparison of the same arms until it settles.
+
+    Each attempt runs `trials_per_arm` trials of both arms over the unsettled cases and compares
+    one-sided Clopper-Pearson bounds at `bound_confidence`, which is `1 - (1 - confidence) / (2 *
+    max_attempts)`: the two bounds of every allowed attempt share the error budget, so a case with
+    no real change is confirmed in any attempt with probability at most `1 - confidence`.
+    """
+
+    arms_key: str
+    regression_case_ids: list[str]
+    improvement_case_ids: list[str]
+    trials_per_arm: int = Field(ge=1)
+    max_attempts: int = Field(ge=1)
+    confidence: float = Field(gt=0, lt=1)
+    bound_confidence: float = Field(gt=0, lt=1)
+    planned_at: datetime
+
+    @model_validator(mode="after")
+    def _some_case(self) -> ConfirmationPlan:
+        if not (self.regression_case_ids or self.improvement_case_ids):
+            raise ValueError("a confirmation plan names at least one case")
+        return self
+
+    @property
+    def case_ids(self) -> list[str]:
+        return sorted({*self.regression_case_ids, *self.improvement_case_ids})
+
+
+class ReductionPin(Strict):
+    """The reduced candidate an arms key committed to when its reduction first ran; a later
+    `[ablation] reduced` that differs is refused."""
+
+    arms_key: str
+    dead_clause_ids: list[str]
+    value: str  # as configured: a commit-ish or an artifact digest
+    launch_value: str | None  # the candidate-dimension value its runs record
+    pinned_at: datetime
+
+
+class Reduction(Strict):
+    """A keep with dead clauses is provisional until the candidate without them keeps too."""
+
+    dead_clause_ids: list[str]
+    value: str | None  # `[ablation] reduced`, or the pinned value; null when neither is set
+    run_id: str | None
+    comparison_id: str | None
+    verdict: str | None
 
 
 class Comparison(Record):
@@ -348,8 +406,16 @@ class Comparison(Record):
     unchanged: list[CaseCounts] = Field(default_factory=list)
     changed_not_decisive: list[CaseCounts] = Field(default_factory=list)
     confirmation_run_ids: list[str] = Field(default_factory=list)
+    # Identity of the two arms across reruns of either (`compare.arms_key`); the confirmation
+    # plan, its attempts, the ablation runs and the reduction are keyed by it.
+    arms_key: str
     verdict: Literal[
-        "keep", "revert", "hold-for-confirmation", "waiver-pending", "keep-with-waiver"
+        "keep",
+        "revert",
+        "hold-for-confirmation",
+        "waiver-pending",
+        "keep-with-waiver",
+        "keep-provisional",
     ]
     promotable: bool
     waiver_ref: str | None = None
@@ -366,6 +432,12 @@ class Comparison(Record):
     waiver_problems: list[str] = Field(default_factory=list)
     negative_control: NegativeControl | None = None
     ablation: list[AblationEntry] | None = None  # null: no ablation applies
+    # The preregistered confirmation (null: no case was ever suspected), and the `--confirm`
+    # attempts it has used, in launch order. Required, so a comparison an older evalratchet
+    # wrote does not load.
+    confirmation_plan: ConfirmationPlan | None
+    confirmation_attempts: list[str]
+    reduction: Reduction | None  # null: the ablation found no dead clause, or none ran
     # A round is useful when it surfaced a confirmed regression or improvement, here or in its
     # negative control, or a listed human recorded that it informed a decision.
     useful: bool = False

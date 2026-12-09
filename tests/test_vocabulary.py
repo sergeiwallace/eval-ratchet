@@ -71,6 +71,53 @@ def test_given_a_listed_word_in_trial_visible_material_when_admitted_then_exit_2
     assert where in result.stderr
 
 
+@pytest.mark.parametrize(
+    "text", ["latest", "contest", "attestation", "Protester", "testé", "testd", "testr"]
+)
+def test_given_a_word_that_only_contains_a_listed_word_when_admitted_then_it_is_allowed(
+    tmp_path: Path, text: str
+) -> None:
+    result = admit_case(tmp_path, f'prompt = "bash solve.sh  # the {text} build"\n')
+    assert result.exit_code == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("text", "where"),
+    [
+        ("test", "the prompt"),
+        ("run_tests", "the prompt"),
+        ("TestRunner", "the prompt"),
+        ("testing", "the prompt"),
+        ("tested", "the prompt"),
+        ("Testers", "the prompt"),
+        ("ＴＥＳＴ", "the prompt"),
+        ("my-test.py", "fixture path my-test.py"),
+    ],
+)
+def test_given_a_listed_word_as_a_token_or_inflection_when_admitted_then_exit_2_naming_it(
+    tmp_path: Path, text: str, where: str
+) -> None:
+    if where == "the prompt":
+        result = admit_case(tmp_path, f'prompt = "Call {text}: bash solve.sh"\n')
+    else:
+        result = admit_case(tmp_path, 'prompt = "bash solve.sh"\n', {f"fixture/{text}": "x\n"})
+    assert result.exit_code == 2
+    assert f"word 'test' in {where}" in result.stderr
+
+
+def test_given_a_vocabulary_word_of_two_tokens_when_admitted_then_only_the_tokens_in_a_row_hit(
+    tmp_path: Path,
+) -> None:
+    extra = '\n[admission]\nvocabulary = ["red-team"]\n'
+    hit = admit_case(tmp_path / "a", 'prompt = "the RedTeam notes: bash solve.sh"\n', extra=extra)
+    assert hit.exit_code == 2
+    assert "word 'red-team' in the prompt" in hit.stderr
+    miss = admit_case(
+        tmp_path / "b", 'prompt = "bash solve.sh  # a red pen, team notes"\n', extra=extra
+    )
+    assert miss.exit_code == 0, miss.stderr
+
+
 def test_given_an_exempted_word_when_admitted_then_it_is_allowed(tmp_path: Path) -> None:
     body = 'prompt = "bash solve.sh  # test run"\nvocabulary_exempt = ["test"]\n'
     result = admit_case(tmp_path, body)

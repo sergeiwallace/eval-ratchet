@@ -39,11 +39,13 @@ flowchart LR
 7. `report` states each case's pass count with the failure-rate bound it supports. `compare`
    (`evalratchet.compare`) joins two runs case by case and refuses unless their comparability
    keys differ in exactly the declared candidate field. A case that went from always passing to
-   failing holds the verdict until a fresh confirmation run of both arms, launched through the
-   same engine and ledger with the arms alternating, confirms it by Clopper-Pearson bounds or
-   clears it. Waivers (`evalratchet.waivers`) validate only for a listed human authority. A
-   suite's negative control runs beside every candidate round and folds its verdict in; after a
-   keep, configured clauses are ablated one at a time to find dead ones.
+   failing holds the verdict until the comparison's preregistered confirmation plan settles it:
+   fresh runs of both arms, launched through the same engine and ledger with the arms
+   alternating, compared by Clopper-Pearson bounds, at most a fixed number of attempts. Waivers
+   (`evalratchet.waivers`) validate only for a listed human authority. A suite's negative control
+   runs beside every candidate round and folds its verdict in; after a keep, configured clauses
+   are ablated one at a time to find dead ones, and a keep with a dead clause stays provisional
+   until the candidate without them keeps too.
 8. Before any trial, each grader's anchor set (`evalratchet.anchors`) must classify its known
    cases; the result goes into the comparability key, so a grader change that breaks its anchors
    makes the round not comparable.
@@ -65,6 +67,49 @@ flowchart LR
 | Telemetry | OpenTelemetry API, SDK, batch span processor and OTLP/HTTP exporter; the GenAI semantic conventions' `gen_ai.request.model` | Span names and attributes, one warning on a failed export |
 | Plugins | Python entry points | Two groups |
 | Comparator, bounds, budget ledger, admission, calibration | none found that implements them | All of it: these are the gaps |
+
+## Decisions behind keep or revert
+
+Vocabulary blinding rests on one practitioner source (the pstack Eval playbook), so the word
+list is exploratory: it stays enforced at admission and is to be revisited once rounds show
+whether blinding changes outcomes or costs admissions. Matching is by whole token with simple
+inflections; the substring match it replaced refused ordinary words such as `latest` for
+`test`. The cost is that a derived word (`evaluation` for `eval`) no longer matches;
+a project that wants it lists it.
+
+Confirmation uses a preregistered fixed-N plan: the cases, trials per arm and maximum attempts
+are recorded when a pair of arms first holds, every launched attempt counts, and each one-sided
+bound is tested at `1 - (1 - confidence) / (2m)`, so the chance that a case with no real change
+is confirmed in any of the `m` attempts stays within `1 - confidence`. A case clears only after
+all `m` attempts complete. Before this, `compare --confirm` read the newest completed attempt,
+so a caller could rerun it until a regression failed to confirm. A sequential test (Wald's SPRT,
+or a group-sequential design with an alpha-spending function) was the alternative considered:
+it would stop early on clear cases and spend fewer trials on average. Fixed-N was chosen because
+the bounds comparison already in `evalratchet.bounds` is not a likelihood-ratio statistic, so a
+sequential design would need a second test and a spending schedule to preregister, while the
+fixed plan reuses the shipped bounds and lets the budget ledger reserve one attempt's cost up
+front. The bound is per case; across several suspected cases it is not adjusted. An attempt that
+was launched and did not complete still uses its place in the plan, because stopping an attempt
+early is itself a way to look at the data.
+
+The plan and its attempts are keyed by the arms, not the run ids: a hash of the suite, split,
+case set, normalized comparability key and each arm's value in the candidate dimension. Keyed by
+run id, the cap could be reset by running the same candidate again under a new id. Each planned
+case also stays suspected in every later comparison of those arms, since otherwise a rerun whose
+discovery round happened to pass would drop the case without any confirmation.
+
+A keep whose ablation finds a dead clause gets its own verdict, `keep-provisional`, so a consumer
+reading only the verdict or the exit code (3) never sees a keep. A flag on `keep` was the
+alternative considered.
+The keep also stays provisional until every clause has a leave-one-out result, because a clause
+with no result could still be dead. It becomes final when the reduced candidate, named by
+`[ablation] reduced`, runs as a candidate round with its negative control and keeps against the
+same baseline. The reduced candidate is one config value like the clauses' `without`, since the
+dead clauses are known only after the ablation has run. The value is pinned to the arms when its
+run first starts, so it cannot be swapped for another after a result is seen. evalratchet cannot
+check that the value really is the candidate without the dead clauses, only that it differs from
+the candidate in the candidate dimension alone. A reduced candidate that confirms a regression
+marks the dead clauses refuted, since the candidate turns out to need them.
 
 ## Trust boundaries
 

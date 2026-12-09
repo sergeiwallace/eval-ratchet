@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from tests.helpers import cli, cli_json
-from tests.runs import Project, compare, compare_project, fixture_run
+from tests.runs import Project, compare, compare_project, fixture_run, pair_key
 
 MARKER = "PROMPT-OR-OUTPUT-MARKER-9f2c"
 
@@ -45,7 +45,7 @@ def test_given_a_confirmed_comparison_when_reported_then_changed_cases_carry_bot
     cfg, store = compare_project(tmp_path)
     fixture_run(store, "base", {"a": "ppp", "b": "ppf"}, wall_seconds=2.0)
     fixture_run(store, "cand", {"a": "pff", "b": "fff"}, arm="candidate", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": "base__cand"}
+    conf = {"purpose": "confirmation", "arms_key": pair_key(store, "base", "cand")}
     fixture_run(store, "base-conf", {"a": "p" * 10}, minute=10, **conf)
     fixture_run(store, "cand-conf", {"a": "f" * 10}, arm="candidate", minute=10, **conf)
     assert compare(cfg, "base", "cand")[0] == 4

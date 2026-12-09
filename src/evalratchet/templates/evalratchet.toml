@@ -42,13 +42,15 @@ limit_source = ""                      # required once any runner can spend mone
 
 [compare]
 confirm_trials = 10
-confidence = 0.95
+confidence = 0.95                      # family-wise, per case, over every allowed attempt
+max_confirmation_attempts = 1          # --confirm attempts a held comparison may use
 
 [anchors]
 dir = ""                               # empty = <cases_dir>/.anchors
 
 [ablation]
 clauses = []                           # [{ id = "...", without = "<commit or digest>" }]
+reduced = ""                           # the candidate without its dead clauses
 
 [judges]
 policy_ref = ""                        # empty = every model judge is advisory

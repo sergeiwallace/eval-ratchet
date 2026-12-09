@@ -14,6 +14,17 @@
           "title": "Clause Id",
           "type": "string"
         },
+        "refuted_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Refuted By"
+        },
         "run_id": {
           "anyOf": [
             {
@@ -40,7 +51,8 @@
       "required": [
         "clause_id",
         "run_id",
-        "verdict_changed"
+        "verdict_changed",
+        "refuted_by"
       ],
       "title": "AblationEntry",
       "type": "object"
@@ -144,6 +156,69 @@
       "title": "CaseCounts",
       "type": "object"
     },
+    "ConfirmationPlan": {
+      "additionalProperties": false,
+      "description": "Fixed for an arms key when a comparison first finds a suspected case; a later config\nchange, or a rerun of either arm, leaves it. A case suspected later is appended, and every\nplanned case stays suspected in each later comparison of the same arms until it settles.\n\nEach attempt runs `trials_per_arm` trials of both arms over the unsettled cases and compares\none-sided Clopper-Pearson bounds at `bound_confidence`, which is `1 - (1 - confidence) / (2 *\nmax_attempts)`: the two bounds of every allowed attempt share the error budget, so a case with\nno real change is confirmed in any attempt with probability at most `1 - confidence`.",
+      "properties": {
+        "arms_key": {
+          "title": "Arms Key",
+          "type": "string"
+        },
+        "bound_confidence": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Bound Confidence",
+          "type": "number"
+        },
+        "confidence": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "improvement_case_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Improvement Case Ids",
+          "type": "array"
+        },
+        "max_attempts": {
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "planned_at": {
+          "format": "date-time",
+          "title": "Planned At",
+          "type": "string"
+        },
+        "regression_case_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Regression Case Ids",
+          "type": "array"
+        },
+        "trials_per_arm": {
+          "minimum": 1,
+          "title": "Trials Per Arm",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "arms_key",
+        "regression_case_ids",
+        "improvement_case_ids",
+        "trials_per_arm",
+        "max_attempts",
+        "confidence",
+        "bound_confidence",
+        "planned_at"
+      ],
+      "title": "ConfirmationPlan",
+      "type": "object"
+    },
     "NegativeControl": {
       "additionalProperties": false,
       "properties": {
@@ -175,6 +250,72 @@
       ],
       "title": "NegativeControl",
       "type": "object"
+    },
+    "Reduction": {
+      "additionalProperties": false,
+      "description": "A keep with dead clauses is provisional until the candidate without them keeps too.",
+      "properties": {
+        "comparison_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Comparison Id"
+        },
+        "dead_clause_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Dead Clause Ids",
+          "type": "array"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Run Id"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Verdict"
+        }
+      },
+      "required": [
+        "dead_clause_ids",
+        "value",
+        "run_id",
+        "comparison_id",
+        "verdict"
+      ],
+      "title": "Reduction",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -184,7 +325,8 @@
         "enum": [
           "revert",
           "hold-for-confirmation",
-          "waiver-pending"
+          "waiver-pending",
+          "keep-provisional"
         ]
       }
     },
@@ -207,6 +349,10 @@
       ],
       "default": null,
       "title": "Ablation"
+    },
+    "arms_key": {
+      "title": "Arms Key",
+      "type": "string"
     },
     "baseline_run_id": {
       "title": "Baseline Run Id",
@@ -251,6 +397,23 @@
       ],
       "default": null,
       "title": "Comparison Id"
+    },
+    "confirmation_attempts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Confirmation Attempts",
+      "type": "array"
+    },
+    "confirmation_plan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConfirmationPlan"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "confirmation_run_ids": {
       "items": {
@@ -324,6 +487,16 @@
     "promotable": {
       "title": "Promotable",
       "type": "boolean"
+    },
+    "reduction": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Reduction"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "refusals": {
       "items": {
@@ -421,7 +594,8 @@
         "revert",
         "hold-for-confirmation",
         "waiver-pending",
-        "keep-with-waiver"
+        "keep-with-waiver",
+        "keep-provisional"
       ],
       "title": "Verdict",
       "type": "string"
@@ -451,8 +625,12 @@
     "candidate_run_id",
     "candidate_dimension",
     "key_diff",
+    "arms_key",
     "verdict",
-    "promotable"
+    "promotable",
+    "confirmation_plan",
+    "confirmation_attempts",
+    "reduction"
   ],
   "then": {
     "properties": {

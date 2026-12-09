@@ -105,6 +105,7 @@ class Budget(Section):
 class Compare(Section):
     confirm_trials: int = Field(default=10, ge=1)
     confidence: float = Field(default=0.95, gt=0, lt=1)
+    max_confirmation_attempts: int = Field(default=1, ge=1)
 
 
 class Clause(Section):
@@ -116,6 +117,9 @@ class Clause(Section):
 
 class Ablation(Section):
     clauses: list[Clause] = Field(default_factory=list)
+    # The candidate with every dead clause left out (a commit or digest, as `without`); empty
+    # until an ablation has named the dead clauses.
+    reduced: str = ""
 
 
 class Anchors(Section):

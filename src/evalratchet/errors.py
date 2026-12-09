@@ -68,6 +68,11 @@ class KeyMismatch(Refusal):
     missing or duplicated: `compare` refuses and names each difference."""
 
 
+class ConfirmationCapReached(Refusal):
+    """`compare --confirm` asked for an attempt past the comparison's preregistered cap; nothing
+    is launched or written."""
+
+
 class IntegrityRefused(EnvironmentRefused):
     """A trial process could write a protected path or read the record store: the round stops
     before any grader runs and no record is written."""

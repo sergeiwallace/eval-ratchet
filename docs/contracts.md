@@ -77,8 +77,9 @@ output_usd_per_mtok = 15.0
 cache_write_usd_per_mtok = 3.75        # optional; the worst-case input rate is the higher one
 
 [compare]
-confirm_trials = 10                    # trials per arm in a confirmation run
-confidence = 0.95
+confirm_trials = 10                    # trials per arm in each confirmation attempt
+confidence = 0.95                      # family-wise, per case, over every allowed attempt
+max_confirmation_attempts = 1          # `compare --confirm` attempts a held comparison may use
 
 [anchors]
 dir = ""                               # empty = <cases_dir>/.anchors; <dir>/<grader type>/<id>.toml
@@ -87,6 +88,10 @@ dir = ""                               # empty = <cases_dir>/.anchors; <dir>/<gr
 clauses = []                           # [{id = "...", without = "<commit or digest>"}]: the
                                        # candidate with that clause left out; two or more turn on
                                        # the leave-one-out ablation after a keep
+reduced = ""                           # the candidate with every dead clause left out (a commit
+                                       # or digest), pinned when its run first starts; empty =
+                                       # none yet, so a keep with a dead clause stays
+                                       # keep-provisional
 
 [judges]
 policy_ref = ""                        # empty = every model judge is advisory
@@ -160,9 +165,20 @@ into the trial clone.
 
 Vocabulary blinding: `evalratchet admit` refuses (exit 2, naming the word and where it was found)
 when a word from `[admission].vocabulary` not listed in `vocabulary_exempt` appears,
-case-insensitively and as a substring, in material a trial can see: the prompt or `prompt_file`
+case-insensitively and as a whole token, in material a trial can see: the prompt or `prompt_file`
 text, the `[command]` argv and `stdin_file` content, the fixture's file paths and contents, the
-trial's branch name, its working-directory path and its environment variable names. The contents
+trial's branch name, its working-directory path and its environment variable names. Text is
+NFKC normalized, then splits into tokens at every character that is not a Unicode letter or digit
+(so at spaces, punctuation, `_`, `-`, `.` and `/`), at a lower-to-upper case change
+(`TestRunner`), before the last capital of a capital run followed by a lower-case letter
+(`HTTPTest`), and between letters and digits; `testé` is one token. A token matches a word when it
+equals the word or a regular inflection of it: `s` (`es` after `s`, `x`, `z`, `ch` or `sh`), `ed`,
+`ing`, `er` and `ers`; after a final `e`, `d`, `r`, `rs` and `ing` with the `e` dropped
+(`scoring`); and a doubled final consonant after a single vowel before `ed`, `ing` and `er`
+(`stopped`). So `test` matches `tests`, `tested`, `run_tests`, `TestRunner`, `testing` and
+`my-test.py`, and not `latest`, `contest`, `attestation`, `testé`, `testd` or `testr`; `eval`
+matches `evals` but not `evaluation`, which a vocabulary lists itself if it
+should count. A word of several tokens (`red-team`) matches those tokens in a row. The contents
 of a `{repo, commit}` or `@self` clone are the system under test and are not checked. The engine
 names trial directories `<scratch_root>/w-<8 hex>` and leaves the clone on a detached HEAD, so its
 own name never reaches a trial.
@@ -389,7 +405,9 @@ Model section exactly; the engine adds `schema_version` to each.
   (the comparison a confirmation, ablation or re-run serves, or the one that kept or reverted a round),
   `negative_control_run_id` (the control suite's run beside a candidate round), `ablation_clause`,
   `confirmation_attempt` (shared by both arms of one `--confirm` launch; only a pair from one
-  attempt confirms) and `control_of` (on a no-plugin arm: the `with` run it was launched beside).
+  attempt confirms), `control_of` (on a no-plugin arm: the `with` run it was launched beside),
+  `arms_key` (on a confirmation or ablation run: the arms key it serves) and `reduction_of` (on a
+  reduced candidate: the arms key whose dead clauses it leaves out).
 - `RoundRecord` (one per case trial): `record_id`, `run_id`, `arm`, `plugin_arm`, `case_id`,
   `trial`, `invocation_id`, `writer_id`, `author_family`, `seal_tier`, `dependence` (`seed`,
   `order_index`, `host`, `time_bucket`, `provider_cache_state`, `process_id`, `dependent_group`),
@@ -405,16 +423,30 @@ Model section exactly; the engine adds `schema_version` to each.
   `wall_seconds`, `cost_usd` and `admission` are benchmark fields, not comparability-key fields.
 - `Comparison`: `baseline_run_id`, `candidate_run_id`, `candidate_dimension`, `key_diff`,
   `regressions[]`, `improvements[]`, `unchanged[]`, `changed_not_decisive[]`,
-  `confirmation_run_ids[]`, `verdict` (`keep | revert | hold-for-confirmation | waiver-pending |
-  keep-with-waiver`), `promotable` (bool), `waiver_ref`, `review_outcome`, `reviewed_by`,
-  `reviewed_at`, `comparison_id`, `split`, `compared_at`, `refusals[]` (what stopped a launch the
+  `confirmation_run_ids[]` (both arms of every completed counted attempt, in launch order),
+  `arms_key` (section 5.1), `confirmation_plan` (`{arms_key, regression_case_ids,
+  improvement_case_ids, trials_per_arm, max_attempts, confidence, bound_confidence, planned_at}`
+  or null), `confirmation_attempts[]` (the attempt ids counted against the plan, in launch
+  order), `verdict` (`keep | revert | hold-for-confirmation | waiver-pending |
+  keep-with-waiver | keep-provisional`), `promotable` (bool), `waiver_ref`, `review_outcome`,
+  `reviewed_by`, `reviewed_at`, `comparison_id`, `split`, `compared_at`, `refusals[]` (what stopped a launch the
   comparison asked for), `waiver_problems[]`, `negative_control` (`{suite, comparison_id,
   run_ids, verdict}` or null), `ablation` (`[{clause_id, run_id, verdict_changed,
-  changed_case_ids}]`, null when no ablation applies), `useful`, `marked_useful_by`,
-  `marked_useful_at`, `marked_useful_reason`. Each list entry is `{case_id, baseline_passes,
+  changed_case_ids, refuted_by}]`, null when no ablation applies; `refuted_by` names the reduced
+  candidate's comparison when it confirmed a regression, so the clause is not dead), `reduction` (`{dead_clause_ids, value,
+  run_id, comparison_id, verdict}`, null unless the ablation found a dead clause), `useful`,
+  `marked_useful_by`, `marked_useful_at`, `marked_useful_reason`. Each list entry is `{case_id, baseline_passes,
   baseline_trials, candidate_passes, candidate_trials, status, confirmation}`: `status` is
   `suspected`, `confirmed` or `not-confirmed` (null for unchanged and plain changed cases), and
-  `confirmation` holds the same four counts from the confirmation run.
+  `confirmation` holds the same four counts from the deciding attempt: the one that confirmed
+  the case, else the latest completed one.
+
+  `arms_key`, `confirmation_plan`, `confirmation_attempts` and `reduction` are required, with no
+  default: compare has not shipped in a release and there is no compatibility before 1.0, so a
+  Comparison an older evalratchet wrote does not load. `report`, `rounds`, `mark-useful` and
+  `compare` refuse it (exit 2, naming the file) rather than skip it; compare the pair again, which
+  moves the old file to `.superseded.json`, or start a fresh records directory. SuiteRun's new
+  fields keep their null defaults, since an older run means the same thing without them.
 - `ComparisonRefusal`: `comparison_id`, `baseline_run_id`, `candidate_run_id`, `error`,
   `exit_code`, `differences[]`, `refused_at`. While it stands the pair has no verdict.
 - `WaiverRecord`, `BudgetLedger`, `JudgeCalibration`: as in the design's Data Model.
@@ -431,6 +463,8 @@ Model section exactly; the engine adds `schema_version` to each.
   comparisons/<baseline>__<candidate>.refused.json      the pair's ComparisonRefusal
   comparisons/<baseline>__<candidate>.superseded.json   the verdict a later refusal withdrew
   waivers/<baseline>__<candidate>/<waiver_id>.json      WaiverRecords filed for that comparison
+  plans/<arms_key>.json              the arms key's ConfirmationPlan
+  reductions/<arms_key>.json         the reduced candidate the arms key pinned
   ledgers/<run_id>.json
   admissions/<admission_id>/<label>/ each admission trial's stdout, stderr and transcript
   logs/<run_id>.jsonl                structured log events
@@ -467,14 +501,42 @@ delta: it measures the plugin, sets no state and is not a round.
 
 A case that passed every baseline trial and not every candidate trial is a suspected regression;
 the reverse is a suspected improvement; any other move is changed, not decisive, and stays out of
-the verdict. A suspected regression holds the verdict (`hold-for-confirmation`, exit 3) until a
-fresh run of both arms at `confirm_trials`, launched by `compare --confirm` with the arms
-alternating trial by trial on one ledger, settles it; the same run settles any suspected
-improvement. A suspected improvement does not hold the verdict, and it is never reported as
-confirmed until a confirmation run confirms it. A regression is confirmed when the candidate's
-one-sided Clopper-Pearson lower bound on failure rate (at `confidence`) exceeds the baseline's
-upper bound; an improvement when the candidate's upper bound is below the baseline's lower bound.
-A case the confirmation does not confirm moves to changed, not decisive.
+the verdict. A suspected regression holds the verdict (`hold-for-confirmation`, exit 3) until
+fresh runs of both arms settle it; the same runs settle any suspected improvement. A suspected
+improvement does not hold the verdict, and it is never reported as confirmed until a
+confirmation attempt confirms it.
+
+The plan, its attempts, the ablation runs and the reduction belong to the comparison's
+`arms_key`, not to its run ids: the SHA-256 of the suite, split, case-set hash and plugin arm, the
+candidate dimension, the normalized comparability key, and each arm's sorted values in that
+dimension (`plugin_arm` for a plugin delta). A rerun of either arm on the same value has the same
+arms key, so it meets the same plan, cap and results; only a different candidate value is a new
+arms key.
+
+The first comparison of an arms key that finds a suspected case writes its plan to
+`plans/<arms_key>.json`: the suspected regressions and improvements, `confirm_trials` as trials
+per arm, `max_confirmation_attempts` as the maximum number of attempts `m`, `confidence`, and
+`bound_confidence = 1 - (1 - confidence) / (2m)`. A later config change does not alter it. A case
+a later comparison of the same arms suspects is appended to it, and every planned case stays
+suspected in its planned direction in every comparison of the same arms until it settles, so a
+rerun whose discovery counts look clean cannot drop it. Each `compare --confirm` launches one
+attempt: both arms over the unsettled cases at the plan's trials per arm, alternating trial by
+trial on one ledger. Every launched attempt counts against the plan, completed or not, in launch
+order; an attempt counts as evidence, for the cases it ran, once both its arms completed. In an
+attempt, a
+regression is confirmed when the candidate's one-sided Clopper-Pearson lower bound on failure
+rate at `bound_confidence` exceeds the baseline's upper bound, an improvement when the
+candidate's upper bound is below the baseline's lower bound. A case is confirmed when any counted
+attempt confirms it. It is cleared (moved to changed, not decisive, as `not-confirmed`) only when
+`m` completed attempts ran it without confirming it; until then it stays suspected and the
+verdict holds. The error bound: by Bonferroni over the two bounds of each of the `m` attempts, a case
+whose candidate failure rate is no higher than its baseline's is confirmed as a regression with
+probability at most `1 - confidence` (per case, not across cases), and symmetrically for an
+improvement. A `compare --confirm` that would launch an attempt past `m` is refused (exit 2,
+naming the cap) before the negative control is compared and before anything is launched or
+written; no file under the records directory changes. A plan whose attempts are all used with a
+case still unsettled (an attempt that did not complete) holds for every run of those arms; only
+a different candidate value starts a new plan.
 
 A confirmed regression returns `revert` (exit 4) unless validating waivers cover it:
 `keep-with-waiver` when they cover every confirmed regression, `waiver-pending` (exit 3) when a
@@ -485,15 +547,40 @@ free-text reason, never validates. `promotable` is false for every verdict but `
 `keep-with-waiver`, and a `keep-with-waiver` is not promotable on the sealed split or when the
 confirmation run's candidate failed a deterministic blocking grader on a waived regression; `require_promotable(*comparisons)`
 refuses unless each given comparison is promotable. A `keep` or `keep-with-waiver` sets the
-candidate run `kept`, a `revert` sets it `reverted`.
+candidate run `kept`, a `revert` sets it `reverted`; any other verdict leaves it `complete`.
 
 A suite with `negative_control` runs that suite on every candidate round's candidate value; the
 control run is compared with its own latest baseline, and its verdict folds into the round's by
-severity (`keep` < `keep-with-waiver` < `hold-for-confirmation` < `waiver-pending` < `revert`). A
-candidate round missing its control run is refused. With two or more `[ablation] clauses` and a
-`keep`, `compare --confirm` runs the candidate once per clause with that clause left out
-(`harness_commit` or `artifact_digest` dimensions only); a clause whose removal changes no case's
-solved state is reported dead (`verdict_changed = false`).
+severity (`keep` < `keep-with-waiver` < `keep-provisional` < `hold-for-confirmation` <
+`waiver-pending` < `revert`). A candidate round missing its control run is refused. With two or
+more `[ablation] clauses` and a `keep` or `keep-with-waiver`, `compare --confirm` runs the
+candidate once per clause with that clause left out (`harness_commit` or `artifact_digest`
+dimensions only); a clause whose removal changes no case's solved state is reported dead
+(`verdict_changed = false`). The first complete ablation run of a clause for the arms key
+decides it, and the first finished reduced-candidate round decides the reduction, so a rerun of
+either never replaces a result. The comparison of a negative-control run and that of a reduced
+candidate are not ablated. A candidate in another dimension keeps its verdict with a refusal
+noted: a clause is a harness or artifact change, so there is nothing to leave out.
+
+While any clause has no complete ablation run (none launched yet, or its launch refused), the
+keep is `keep-provisional` (exit 3, never promotable, the candidate run stays `complete` and so
+is no baseline). Once every clause is decided, a keep with one or more dead clauses stays
+`keep-provisional` until the reduced candidate keeps. The reduced candidate is `[ablation]
+reduced`: the candidate with every dead clause left out. evalratchet cannot check that it is that
+candidate, only that it differs from the candidate in the candidate dimension alone; one equal
+to the candidate is refused. When its run first starts, the value, its resolved key value and
+the dead clauses are pinned to `reductions/<arms_key>.json`; a later `reduced` that differs, or
+an ablation naming other dead clauses, is refused (the keep stays provisional, with the refusal
+in `refusals`). With it set, `compare --confirm` runs it once as a candidate round at the candidate's trial count and
+cases, with its negative control beside it, refused before any trial if its key would differ
+from the candidate's outside the candidate dimension; its run carries `reduction_of`. It is then
+compared with the same baseline, and its own negative control folds in as for any round. When
+that comparison's verdict is `keep` or `keep-with-waiver`, the original verdict stands, final,
+and is promotable only when both comparisons are. Otherwise the keep stays provisional, and
+`reduction` records what is missing: no `reduced` value, no reduced run yet, or the reduced
+comparison's verdict. When the reduced comparison confirms a regression, each dead clause's
+ablation entry gets `refuted_by` (that comparison's id): the clauses are not dead, and the keep
+stays provisional. A keep whose every clause is decided and none dead is final as before.
 
 A round is useful when it surfaced a confirmed regression or improvement, in itself or its
 negative control, or when a human in `[waivers] authorities` marked it with `mark-useful`. A mark
@@ -575,16 +662,19 @@ payload adds `admission_id` and `trials`: for each of `reference`, `null` and
 `<records_dir>/admissions/<admission_id>/`.
 
 `compare` writes the Comparison (section 5.1) and exits by its verdict. With `--confirm` it
-launches what the verdict needs, through the engine and the budget ledger: the confirmation run
-for a suspected case and, after a keep, the ablation runs. `--confirm` can reproduce an arm only
+launches what the verdict needs, through the engine and the budget ledger: the next attempt of
+the confirmation plan for a suspected case and, after a keep, the ablation runs and the reduced
+candidate's round. `--confirm` can reproduce an arm only
 when the candidate dimension is `harness_commit` or `artifact_digest`; for any other dimension,
 or when the config no longer reproduces an arm's key, the launch is refused before any trial, the
 held comparison records why in `refusals`, and the command exits 2.
 
 `report --compare ID --format markdown` prints the advisory report a consumer posts on a pull
 request: the verdict first, then decisive cases with their status and confirmation counts,
-changed-not-decisive cases with both arms' pass counts and bounds, cost and wall time per solved
-case for each run, the negative control and ablation when present, and refusals. A refused pair
+changed-not-decisive cases with both arms' pass counts and bounds, the confirmation plan with its
+error bound and the attempts used, cost and wall time per solved case for each run, the negative
+control, ablation and reduced candidate when present (for a provisional keep, what is missing),
+and refusals. A refused pair
 prints a report that says it has no verdict and names each difference. The report is built from
 records only, never from a prompt, artifact or transcript, and replaces absolute paths with
 `<path>`. `--json` returns `{comparison | refusal, markdown}`.
@@ -595,8 +685,8 @@ Exit codes, fixed:
 |---|---|
 | 0 | Success; for `compare`, verdict `keep` or `keep-with-waiver` |
 | 1 | Internal error |
-| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), a trial that could reach a protected path, key mismatch, chain broken or a signature refused, a fix diff refused or failed by its verifier |
-| 3 | `compare` verdict `hold-for-confirmation` or `waiver-pending`; `fix gate` decision `hold` |
+| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), a trial that could reach a protected path, key mismatch, chain broken or a signature refused, a confirmation attempt past the plan's cap, a fix diff refused or failed by its verifier |
+| 3 | `compare` verdict `hold-for-confirmation`, `waiver-pending` or `keep-provisional`; `fix gate` decision `hold` |
 | 4 | `compare` verdict `revert` |
 | 5 | `run` completed with at least one failing or erroring trial |
 
@@ -641,7 +731,8 @@ from evalratchet import require_promotable, useful_rounds, mark_useful
 cfg = load_config("evalratchet.toml")
 run = run_suite(cfg, suite="example", arm="baseline")      # -> SuiteRun
 cmp = compare_runs(cfg, "latest", candidate_run_id, confirm=True)  # -> Comparison
-require_promotable(cmp)                  # raises PromotionRefused (exit 2) unless promotable
+require_promotable(cmp)                  # raises PromotionRefused (exit 2) unless promotable;
+                                         # keep-provisional never is
 useful_rounds(cfg)                       # -> the `rounds --json` payload
 mark_useful(cfg, comparison_id, by="maintainer", reason="kept the new clause")  # -> Comparison
 rerun_comparison(cfg, comparison_id)["verdict"]  # both arms run again from pinned commits
@@ -653,7 +744,8 @@ fix_gate(cfg, base, head, "fixer", "claude", launch_sha256)["decision"]  # "ship
 ```
 
 A refused `compare_runs` raises the same `Refusal` (or `KeyMismatch`) the CLI reports, after
-writing the pair's ComparisonRefusal.
+writing the pair's ComparisonRefusal. An attempt past the confirmation cap raises
+`ConfirmationCapReached` (a `Refusal`) and writes nothing.
 
 ## 10. Telemetry and logs
 

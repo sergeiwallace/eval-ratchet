@@ -157,6 +157,12 @@ def compare_text(data: dict[str, Any]) -> str:
                 f"{c['baseline_trials']}, candidate {c['candidate_passes']}/"
                 f"{c['candidate_trials']}{status}"
             )
+    plan = data.get("confirmation_plan")
+    if plan:
+        lines.append(
+            f"  confirmation: {len(data['confirmation_attempts'])} of {plan['max_attempts']} "
+            f"attempt(s) used; false-confirmation bound per case {1 - plan['confidence']:.4f}"
+        )
     lines.extend(f"  refused: {r}" for r in data.get("refusals", []))
     return "\n".join(lines)
 
