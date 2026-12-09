@@ -9,10 +9,12 @@ test removes one of those and checks that a failing judge verdict no longer fail
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from evalratchet import load_config
+from evalratchet.judges import blocking_refusals
 from evalratchet.records import JudgeCalibration
 from tests.helpers import cli_json
 from tests.judging import DECISION, JudgedProject
@@ -124,18 +126,17 @@ def test_given_a_calibration_below_the_policy_floors_when_the_judge_fails_a_tria
     assert (code, outcome) == (0, "pass")
 
 
-def test_given_a_calibration_older_than_the_policy_allows_when_the_judge_fails_a_trial_then_it_is_revoked(
+def test_given_a_calibration_one_second_past_the_policy_age_when_checked_then_it_is_revoked_and_at_the_age_it_is_not(
     tmp_path: Path,
 ) -> None:
     p = calibrated(tmp_path)
     (path,) = (p.records / "calibrations").glob("*/*.json")
     cal = JudgeCalibration.model_validate_json(path.read_text())
-    old = cal.model_copy(update={"measured_at": datetime.now(UTC) - timedelta(days=31)})
-    path.write_text(old.model_dump_json())
-    code, result, outcome = counted(p)
-    assert result["blocking"] is False
-    assert "days old; the policy revokes it after 30" in result["detail"]
-    assert (code, outcome) == (0, "pass")
+    cfg = load_config(p.cfg)
+    limit = cal.measured_at + timedelta(days=30)
+    assert blocking_refusals(cfg, cal.judge_id, now=limit) == []
+    (late,) = blocking_refusals(cfg, cal.judge_id, now=limit + timedelta(seconds=1))
+    assert "30.00 days old; the policy revokes it after 30" in late
 
 
 def test_given_a_calibrated_judge_of_the_authors_family_when_it_fails_a_trial_then_it_stays_advisory(

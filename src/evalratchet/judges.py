@@ -21,7 +21,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -184,9 +184,10 @@ def policy_failures(cfg: Config, cal: JudgeCalibration, now: datetime) -> list[s
         if low is None or low < floor:
             shown = "none" if low is None else f"{low:.3f}"
             found.append(f"{rate.upper()} lower bound {shown}, below the policy's {floor}")
-    age = (now - cal.measured_at).days
-    if age > policy.max_age_days:
-        found.append(f"the calibration is {age} days old; the policy revokes it after "
+    age = now - cal.measured_at
+    if age > timedelta(days=policy.max_age_days):
+        days = age / timedelta(days=1)
+        found.append(f"the calibration is {days:.2f} days old; the policy revokes it after "
                      f"{policy.max_age_days}")  # fmt: skip
     return found
 
