@@ -37,6 +37,17 @@
 - `[families] aliases` and the shipped family table: every same-family check (model judges, agent
   task-validity reviewers, agent fix verifiers) compares canonical family ids, and an unknown
   family never counts as another (meaning change).
+- A run fetches each pinned commit once into a sealed template and gives every trial its own
+  verified copy of it, instead of a fresh sealed clone per trial. Each copy is checked again
+  before its trial starts and deleted after it; the templates are deleted when the run ends, on
+  error too, and every trial's reach check refuses a mount that exposes one. Admission's trials
+  share one template the same way.
+- A bubblewrap namespace probe that does not finish (a heavily loaded host) now refuses the
+  round as a host refusal (exit 2) instead of failing with an internal error. The namespace probe
+  and the reach probe run in their own process group, and a timeout stops the whole group, so no
+  child of a hung probe outlives it; the namespace probe's bwrap also carries `--die-with-parent`.
+- Fixture commits and the sealed clone's init and checkout no longer read the user's global git
+  config, so the host's hooks and init template never run in or land in a trial clone.
 
 ## 0.2.0 (2026-12-09)
 
