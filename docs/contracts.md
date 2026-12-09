@@ -388,6 +388,22 @@ for a model judge even when it blocks; this, not `blocking`, decides AD-5 promot
 A trial's outcome is `pass` when every blocking grader passed, `fail` when any blocking grader
 failed, and `error` when the runner did not complete.
 
+### 4.1 Where a check script lives
+
+The `command` grader, `spec = { argv = [...], expect_exit = 0, timeout_s = 60 }`, runs `argv`
+after the trial with the trial's clone as its working directory, so a relative path in `argv`
+resolves inside the arm's own commit. The case set is not in that clone (it lies outside the
+repository or `seal.exclude_paths` removes it), and `argv` has no form that names the case
+directory, so a script kept beside `case.toml` cannot be the grader for a `{ repo, commit }` or
+`@self` workspace. A `{ fixture }` workspace is copied from the case directory, so a script
+inside the fixture is already the same for both arms.
+
+For a `@self` workspace the check script must be the same file at both arms' commits. Land it on
+the baseline before the first round, as a bootstrap commit of its own, and list it in
+`[integrity] protected_paths` so a fix diff cannot change it. A baseline that predates the
+script grades 0 of N, and its first comparison then measures adding the script rather than the
+change under test.
+
 ## 5. Records
 
 Every record is a pydantic model with a committed JSON Schema at

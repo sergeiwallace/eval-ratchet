@@ -57,6 +57,13 @@ result and, when one is dead, until the candidate without it keeps too. Exit cod
 are listed in [docs/contracts.md](docs/contracts.md#7-cli). `evalratchet report --compare
 <baseline>__<candidate> --format markdown` prints a short report for a pull request.
 
+When a case's `command` grader runs a check script from the repository under test, that script
+must already exist at the baseline commit. It runs from each arm's own clone, and the case set is
+removed from that clone, so land the script on the baseline first as its own bootstrap commit and
+list it in `[integrity] protected_paths`. Otherwise the baseline grades 0 of N and the first
+comparison measures adding the script. See
+[docs/contracts.md](docs/contracts.md#41-where-a-check-script-lives).
+
 ## The four loops
 
 evalratchet uses the loop vocabulary from LangChain's
