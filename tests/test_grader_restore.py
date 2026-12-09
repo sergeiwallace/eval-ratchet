@@ -303,3 +303,15 @@ def test_given_a_kept_comparison_when_rerun_then_the_restored_digests_are_the_sa
     want = [[[{"path": "check.sh", "sha256": sha("exit 0\n")}]]] * 3
     assert digests(base) == digests(cand) == want
     assert [digests(r) for r in again["rerun_run_ids"]] == [want, want]
+
+
+def test_given_a_glob_in_protected_paths_when_run_then_the_config_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(tmp_path, {"checks/a.sh": "exit 1\n"}, ["checks/*.sh"], "true", ["true"])
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'checks/*.sh' holds a glob character" in data["error"]
+    assert "name the directory" in data["error"]

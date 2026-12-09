@@ -209,6 +209,17 @@ class Integrity(Section):
 
     protected_paths: list[str] = Field(default_factory=list)
 
+    @field_validator("protected_paths")
+    @classmethod
+    def _no_globs(cls, paths: list[str]) -> list[str]:
+        for raw in paths:
+            if any(ch in raw for ch in "*?["):
+                raise ValueError(
+                    f"{raw!r} holds a glob character; entries are literal paths, so list each "
+                    "path or name the directory that holds them"
+                )
+        return paths
+
 
 class Logging(Section):
     format: Literal["json", "console"] = "json"
