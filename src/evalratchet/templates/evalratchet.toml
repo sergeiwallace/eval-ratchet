@@ -56,6 +56,8 @@ reduced = ""                           # the candidate without its dead clauses
 policy_ref = ""                        # empty = every model judge is advisory; a calibrated
                                        # judge blocks only once this names an approved policy
                                        # ("decision:<ref>") stated in [judges.policy]
+policy_authorities = []                # humans who may approve that policy
+                                       # (evalratchet approve-judge-policy --by ID)
 confidence = 0.95                      # the one-sided TPR and TNR bounds calibration reports
 label_set = ""                         # the current label set (JSONL); empty = no judge blocks
 # [judges.models.reviewer]             # a model judge that an `llm` grader names

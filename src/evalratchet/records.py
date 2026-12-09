@@ -537,6 +537,18 @@ class JudgeCalibration(Record):
     measured_at: datetime
 
 
+class JudgePolicyApproval(Record):
+    """A listed human's approval of one blocking policy: its `policy_ref`, the confidence and
+    the exact floors, bound by `policy_sha256`."""
+
+    policy_ref: str = Field(min_length=1)
+    policy_sha256: Sha256
+    confidence: float
+    floors: dict[str, Any]
+    approved_by: str = Field(min_length=1)
+    approved_at: datetime
+
+
 class VerifierVerdict(Record):
     """A second verifier's verdict on a loop-4 fix diff, bound to the diff by its digest."""
 
@@ -582,6 +594,7 @@ RECORDS: dict[str, type[Record]] = {
     "waiver_record": WaiverRecord,
     "budget_ledger": BudgetLedger,
     "judge_calibration": JudgeCalibration,
+    "judge_policy_approval": JudgePolicyApproval,
     "verifier_verdict": VerifierVerdict,
     "reach_result": ReachResult,
 }

@@ -173,6 +173,15 @@ def build_server(config: Path | None = None) -> MCPServer:
     def review_revert(comparison_id: str, outcome: str, by: str) -> CallToolResult:
         return _result(lambda: commands.review_revert(load(), comparison_id, outcome, by))
 
+    @server.tool(
+        description=(
+            "Record a human's approval of the configured judge policy (policy_ref, confidence "
+            "and floors); by is a human listed in [judges] policy_authorities."
+        )
+    )
+    def approve_judge_policy(by: str) -> CallToolResult:
+        return _result(lambda: commands.approve_judge_policy(load(), by))
+
     @server.tool(description="The loop-4 fix brief header, with the deterrence sentence verbatim.")
     def fix_brief() -> CallToolResult:
         return _result(commands.fix_brief)

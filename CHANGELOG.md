@@ -41,6 +41,16 @@
   that policy. New MCP tools `judge`, `calibrate` and `review_revert`; Python API `judge_id`,
   `load_label_set`, `calibrate_judge` and `review_revert`. Judge prompt files and the label set
   are protected eval assets.
+- A judge policy blocks only once approved: `[judges] policy_authorities`, the JudgePolicyApproval
+  record in `policies/<policy_sha256>.json` bound to the exact `policy_ref`, confidence and
+  floors, `evalratchet approve-judge-policy --by ID`, the MCP tool `approve_judge_policy` and the
+  API `approve_policy`.
+- Judge ids also cover the effective invocation: the command argv, the SHA-256 of the files it
+  names, `max_input_tokens` and the `pass_env` names. A pairwise `reference` must be a regular
+  file inside the case directory.
+- `[families] aliases` and the shipped family table: every same-family check (model judges, agent
+  task-validity reviewers, agent fix verifiers) compares canonical family ids, and an unknown
+  family never counts as another (meaning change).
 
 - Contract version 1: config schema, case format, runner and grader protocols, records and CLI
   exit codes ([docs/contracts.md](docs/contracts.md)).

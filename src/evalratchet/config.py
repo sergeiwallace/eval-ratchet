@@ -157,9 +157,16 @@ class JudgePolicy(Section):
     max_age_days: int = Field(ge=1)  # an older calibration no longer lets a judge block
 
 
+class Authority(Section):
+    id: str
+    kind: Literal["human", "agent"]
+
+
 class Judges(Section):
     policy_ref: str = ""  # empty = every model judge is advisory
     policy: JudgePolicy | None = None
+    # Who may approve the policy: an approval validates only from a listed human.
+    policy_authorities: list[Authority] = Field(default_factory=list)
     confidence: float = Field(default=0.95, gt=0, lt=1)  # for the TPR and TNR bounds
     label_set: str = ""  # the current label set (JSONL); empty = no judge can block
     models: dict[str, JudgeModel] = Field(default_factory=dict)
@@ -171,11 +178,6 @@ class Judges(Section):
         if self.policy_ref and self.policy is None:
             raise ValueError("policy_ref names a policy but [judges.policy] states no floors")
         return self
-
-
-class Authority(Section):
-    id: str
-    kind: Literal["human", "agent"]
 
 
 class Waivers(Section):

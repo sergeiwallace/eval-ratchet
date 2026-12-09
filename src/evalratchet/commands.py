@@ -338,3 +338,11 @@ def review_revert(cfg: Config, comparison_id: str, outcome: str, by: str) -> Out
 
     cmp = review(cfg, comparison_id, outcome, by)
     return cmp.model_dump(mode="json"), f"{comparison_id}: revert {outcome} by {by}", EXIT_OK
+
+
+def approve_judge_policy(cfg: Config, by: str) -> Outcome:
+    from evalratchet.judges import approve_policy
+
+    approval = approve_policy(cfg, by)
+    text = f"{approval.policy_ref}: approved by {by} ({approval.policy_sha256[:12]})"
+    return approval.model_dump(mode="json"), text, EXIT_OK

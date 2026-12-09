@@ -324,6 +324,16 @@ def review_revert(
     _execute(as_json, lambda: commands.review_revert(_load(config), comparison_id, outcome, by))
 
 
+@app.command("approve-judge-policy")
+def approve_judge_policy(
+    by: Annotated[str, typer.Option("--by", help="A human listed in [judges] policy_authorities.")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record a human's approval of the configured judge policy and its exact floors."""
+    _execute(as_json, lambda: commands.approve_judge_policy(_load(config), by))
+
+
 fix_app = typer.Typer(
     no_args_is_help=True, help="Loop-4 fix controls: brief, diff check, verdicts."
 )

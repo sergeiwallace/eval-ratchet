@@ -18,6 +18,7 @@ from evalratchet.errors import ChainBroken, Refusal
 from evalratchet.records import (
     Comparison,
     JudgeCalibration,
+    JudgePolicyApproval,
     ReachResult,
     RoundRecord,
     SuiteRun,
@@ -148,6 +149,18 @@ class Store:
             return JudgeCalibration.model_validate_json(path.read_text(encoding="utf-8"))
         except ValidationError as exc:
             raise ChainBroken(f"calibration {path.name} does not load: {exc}") from exc
+
+    def policy_approval_path(self, policy_sha256: str) -> Path:
+        return self.root / "policies" / f"{_safe(policy_sha256, 'policy digest')}.json"
+
+    def read_policy_approval(self, policy_sha256: str) -> JudgePolicyApproval | None:
+        path = self.policy_approval_path(policy_sha256)
+        if not path.is_file():
+            return None
+        try:
+            return JudgePolicyApproval.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise ChainBroken(f"policy approval {path.name} does not load: {exc}") from exc
 
     def comparison_path(self, comparison_id: str) -> Path:
         return self.root / "comparisons" / f"{_safe(comparison_id, 'comparison id')}.json"

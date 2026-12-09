@@ -31,6 +31,7 @@ _API = {
     "record_verdict": "evalratchet.integrity",
     "fix_gate": "evalratchet.integrity",
     "judge_id": "evalratchet.judges",
+    "approve_policy": "evalratchet.judges",
     "load_label_set": "evalratchet.calibrate",
     "calibrate_judge": "evalratchet.calibrate",
     "review_revert": "evalratchet.rounds",

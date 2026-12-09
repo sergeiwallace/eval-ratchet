@@ -32,13 +32,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from evalratchet import families
 from evalratchet.budget import Ledger, call_worst_case_usd, require_limits
 from evalratchet.config import Config, JudgeModel
-from evalratchet.errors import BudgetRefused, ConfigError
+from evalratchet.errors import BudgetRefused, ConfigError, Refusal
 from evalratchet.protocols import TrialResult, TrialWorkspace
 from evalratchet.records import (
     EvalCase,
     GraderResult,
     GraderSpec,
     JudgeCalibration,
+    JudgePolicyApproval,
     canonical_json,
     sha256_text,
 )
@@ -231,12 +232,71 @@ def policy_failures(cfg: Config, cal: JudgeCalibration, now: datetime) -> list[s
     return found
 
 
+def policy_sha256(cfg: Config) -> str:
+    """The digest an approval binds: the policy_ref, the confidence and the exact floors."""
+    policy = cfg.judges.policy
+    body = {
+        "policy_ref": cfg.judges.policy_ref,
+        "confidence": cfg.judges.confidence,
+        "floors": policy.model_dump() if policy else None,
+    }
+    return sha256_text(canonical_json(body))
+
+
+def _approvers(cfg: Config) -> set[str]:
+    return {a.id for a in cfg.judges.policy_authorities if a.kind == "human"}
+
+
+def approval_problems(cfg: Config) -> list[str]:
+    """Why the configured policy is not approved: no approval recorded for this policy_ref,
+    confidence and floors, or one from someone not a listed human."""
+    digest = policy_sha256(cfg)
+    approval = Store(cfg.records_path).read_policy_approval(digest)
+    if approval is None:
+        return [
+            f"no approval of {cfg.judges.policy_ref} with the configured confidence and floors "
+            "is recorded (evalratchet approve-judge-policy)"
+        ]
+    found = []
+    if approval.policy_ref != cfg.judges.policy_ref or approval.policy_sha256 != digest:
+        found.append("the recorded approval names another policy or other floors")
+    if approval.approved_by not in _approvers(cfg):
+        found.append(
+            f"{approval.approved_by!r}, who approved the policy, is not a human listed in "
+            "[judges] policy_authorities"
+        )
+    return found
+
+
+def approve_policy(cfg: Config, by: str) -> JudgePolicyApproval:
+    """Record a listed human's approval of the configured policy as it reads now."""
+    policy = cfg.judges.policy
+    if not cfg.judges.policy_ref or policy is None:
+        raise Refusal("there is no policy to approve: set [judges] policy_ref and [judges.policy]")
+    if by not in _approvers(cfg):
+        raise Refusal(f"{by!r} is not a human listed in [judges] policy_authorities")
+    digest = policy_sha256(cfg)
+    approval = JudgePolicyApproval(
+        policy_ref=cfg.judges.policy_ref,
+        policy_sha256=digest,
+        confidence=cfg.judges.confidence,
+        floors=policy.model_dump(),
+        approved_by=by,
+        approved_at=datetime.now(UTC).replace(microsecond=0),
+    )
+    store = Store(cfg.records_path)
+    store.write_json(store.policy_approval_path(digest), approval)
+    return approval
+
+
 def blocking_refusals(cfg: Config, jid: str, now: datetime | None = None) -> list[str]:
     """Why this judge may not block, whatever its verdict; empty only when an approved policy
     is named and the judge's calibration on the current label set meets it (design T-3.2)."""
     found = []
     if not cfg.judges.policy_ref:
         found.append("[judges] policy_ref is empty: no blocking policy is approved")
+    else:
+        found += approval_problems(cfg)
     path = cfg.label_set_path
     if path is None:
         return [*found, "[judges] label_set is empty: there is no current label set"]

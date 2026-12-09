@@ -23,6 +23,7 @@ POLICY = f"""
 [judges]
 policy_ref = "{DECISION}"
 label_set = "labels.jsonl"
+policy_authorities = [{{ id = "owner", kind = "human" }}, {{ id = "bot", kind = "agent" }}]
 
 [judges.policy]
 min_positives = 3
@@ -39,10 +40,14 @@ def digest(n: int) -> str:
 
 
 def calibrated(
-    tmp_path: Path, *fake_args: str, policy: str = POLICY, **project: Any
+    tmp_path: Path, *fake_args: str, policy: str = POLICY, approve: bool = True, **project: Any
 ) -> JudgedProject:
-    """A project whose judge has been calibrated on six correctly judged anchor items."""
+    """A project whose judge has been calibrated on six correctly judged anchor items, under a
+    policy a listed human approved."""
     p = JudgedProject(tmp_path, *(fake_args or FAILS), extra=policy, **project)
+    if approve and DECISION in policy:
+        code, data = cli_json("approve-judge-policy", "--by", "owner", "--config", str(p.cfg))
+        assert code == 0, data
     labels = [
         {"schema_version": 1, "item_sha256": digest(n), "verdict": "fail" if n < 3 else "pass",
          "labeller_id": "reviewer-1", "source_kind": "anchor"}
@@ -168,3 +173,51 @@ def test_given_a_policy_ref_without_floors_or_not_naming_a_decision_when_loaded_
         code, data = cli_json("validate", "--config", str(p.cfg))
         assert code == 2
         assert message in data["error"]
+
+
+def test_given_a_policy_nobody_approved_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
+    tmp_path: Path,
+) -> None:
+    p = calibrated(tmp_path, approve=False)
+    code, result, outcome = counted(p)
+    assert result["blocking"] is False
+    assert (
+        f"no approval of {DECISION} with the configured confidence and floors" in (result["detail"])
+    )
+    assert (code, outcome) == (0, "pass")
+
+
+def test_given_an_approval_by_someone_not_a_listed_human_when_recorded_then_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    p = calibrated(tmp_path, approve=False)
+    for by in ("bot", "stranger"):
+        code, data = cli_json("approve-judge-policy", "--by", by, "--config", str(p.cfg))
+        assert code == 2
+        assert f"{by!r} is not a human listed in [judges] policy_authorities" in data["error"]
+    assert not (p.records / "policies").exists()
+
+
+def test_given_an_approved_policy_whose_floors_were_lowered_after_approval_when_the_judge_fails_then_it_is_refused_blocking(
+    tmp_path: Path,
+) -> None:
+    p = calibrated(tmp_path)
+    text = p.cfg.read_text().replace("tpr_floor = 0.3", "tpr_floor = 0.1")
+    p.cfg.write_text(text)
+    code, result, outcome = counted(p)
+    assert result["blocking"] is False
+    assert "no approval of" in result["detail"]
+    assert (code, outcome) == (0, "pass")
+
+
+def test_given_an_approval_whose_approver_was_delisted_when_the_judge_fails_then_it_is_refused_blocking(
+    tmp_path: Path,
+) -> None:
+    p = calibrated(tmp_path)
+    p.cfg.write_text(
+        p.cfg.read_text().replace('id = "owner", kind = "human"', 'id = "x", kind = "human"')
+    )
+    code, result, outcome = counted(p)
+    assert result["blocking"] is False
+    assert "'owner', who approved the policy, is not a human listed" in result["detail"]
+    assert (code, outcome) == (0, "pass")

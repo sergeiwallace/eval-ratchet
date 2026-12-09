@@ -98,6 +98,8 @@ reduced = ""                           # the candidate with every dead clause le
 policy_ref = ""                        # empty = every model judge is advisory; otherwise
                                        # "decision:<ref>" naming the approved blocking policy,
                                        # which [judges.policy] states (section 13.4)
+policy_authorities = []                # [{id = "...", kind = "human"}]: who may approve it;
+                                       # empty = no approval validates, so no judge blocks
 confidence = 0.95                      # the one-sided TPR and TNR bounds calibration reports
 label_set = ""                         # the current label set (section 13.1); empty = none,
                                        # so no judge can block
@@ -511,6 +513,7 @@ Model section exactly; the engine adds `schema_version` to each.
   verdicts/<diff_sha256>/<id>.json   second-verifier verdicts on fix diffs
   reach/<agent_id>/<id>.json         recorded `fix reach` results
   calibrations/<judge_id>/<label_set_sha256>.json   each JudgeCalibration (section 13.3)
+  policies/<policy_sha256>.json                     each JudgePolicyApproval (section 13.4)
 ```
 
 `record_sha256` is the SHA-256 of the record's canonical JSON (sorted keys, no whitespace,
@@ -679,6 +682,7 @@ evalratchet mark-useful COMPARISON_ID --by ID --reason TEXT
 evalratchet review-revert COMPARISON_ID --outcome upheld|overturned --by ID
                                             a human's review of a revert (section 13.3)
 evalratchet judge NAME                      a judge's id and whether it may block (13.2)
+evalratchet approve-judge-policy --by ID    a listed human approves the judge policy (13.4)
 evalratchet calibrate JUDGE [--labels PATH] (--verdicts PATH | --run RUN_ID ...)
                                             score a judge on a label set (section 13.3)
 evalratchet verify RUN_ID                   recompute the chain and every signature
@@ -757,6 +761,7 @@ Exit codes, fixed:
 | `judge` | `name` | `judge --json`: `{judge, judge_id, model, family, blocking}` |
 | `calibrate` | `judge`, `labels?`, `verdicts?`, `run_ids?` | `calibrate --json` |
 | `review_revert` | `comparison_id`, `outcome`, `by` | `review-revert --json`: the Comparison |
+| `approve_judge_policy` | `by` | `approve-judge-policy --json`: the JudgePolicyApproval |
 
 The CLI and the tools call the same functions (`evalratchet.commands`). Each result carries the
 JSON as text and as structured content. A refusal or error returns the CLI's `{error,
@@ -789,12 +794,13 @@ check_fix_diff(cfg, base, head)                     # raises FixDiffRefused nami
 record_verdict(cfg, base, head, "fixer", "claude", "reviewer", "agent", "codex", "pass")
 fix_gate(cfg, base, head, "fixer", "claude", launch_sha256)["decision"]  # "ship" or "hold"
 
-from evalratchet import judge_id, load_label_set, calibrate_judge, review_revert
+from evalratchet import approve_policy, judge_id, load_label_set, calibrate_judge, review_revert
 judge_id(prompt_text, "claude-sonnet-x", {"max_output_tokens": 300}, invocation)
                                     # "judge-<16 hex>"; invocation = evalratchet.judges.invocation(cfg.judge(name))
 load_label_set(Path("labels.jsonl"))                # -> LabelSet; raises ConfigError on a bad line
 calibrate_judge(cfg, "reviewer", verdicts=Path("verdicts.jsonl"))  # -> the `calibrate --json` payload
 review_revert(cfg, comparison_id, "overturned", by="maintainer")    # -> Comparison
+approve_policy(cfg, by="maintainer")                # -> JudgePolicyApproval; Refusal if not listed
 ```
 
 A refused `compare_runs` raises the same `Refusal` (or `KeyMismatch`) the CLI reports, after
@@ -1104,7 +1110,8 @@ a `human` in `[waivers] authorities`. A re-run of the pair keeps the review.
 
 A judge result blocks only when the case marks the grader `blocking`, the result is determinate,
 it is the result that counts (not an ordered observation), the judge is not of the author's
-family, and none of these refusals applies: `[judges] policy_ref` is empty; `[judges] label_set`
+family, and none of these refusals applies: `[judges] policy_ref` is empty; the policy is not
+approved (below); `[judges] label_set`
 is empty or unreadable; the judge id has no calibration on the current label set; or that
 calibration fails the policy, which is: measured under a different `policy_ref` or confidence,
 `anchor_pass` false, fewer `positives` or `negatives` than `min_positives` or `min_negatives`, a
@@ -1113,3 +1120,13 @@ result that may not block records why in `detail` (`advisory: ...`), and `evalra
 lists the refusals. Measurement alone never grants blocking: every template keeps `policy_ref`
 empty, and a non-empty one must name a decision (`decision:<ref>`) and come with
 `[judges.policy]`, or the config is refused.
+
+A policy is approved only by a `JudgePolicyApproval` (`policies/<policy_sha256>.json`):
+`policy_ref`, `policy_sha256`, `confidence`, `floors` (the `[judges.policy]` table),
+`approved_by` and `approved_at`. `policy_sha256` is the SHA-256 of the canonical JSON
+`{policy_ref, confidence, floors}` as configured, so an approval covers that exact policy: a
+changed `policy_ref`, confidence or floor has no approval until one is recorded again, and an
+approval whose `approved_by` is no longer a `human` in `[judges] policy_authorities` stops
+validating. `evalratchet approve-judge-policy --by ID` records one and refuses (exit 2) an `ID`
+that is not a listed human or a config with no policy. Naming a decision in `policy_ref` is not
+an approval by itself.
