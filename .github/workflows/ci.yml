@@ -11,7 +11,9 @@ permissions:
 jobs:
   # The required check: every extra installed, so the MCP, OTLP and Inspect tests run.
   ci:
-    runs-on: ubuntu-latest
+    # ubuntu-22.04, not ubuntu-latest: 24.04's AppArmor default refuses the unprivileged user
+    # namespace bwrap needs, so every sandboxed trial would refuse there.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -21,7 +23,7 @@ jobs:
         run: |
           git config --global user.name "evalratchet-ci"
           git config --global user.email "ci@example.invalid"
-      - name: Install bubblewrap for the agent-trial sandbox tests
+      - name: Install bubblewrap for the trial sandbox tests
         run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
       - run: uv sync --all-extras
       - run: uv run ruff format --check src tests scripts
@@ -32,7 +34,7 @@ jobs:
   # No extras: core imports and every test that needs no extra must pass, and each missing
   # extra must be refused with its install line.
   core:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -42,7 +44,7 @@ jobs:
         run: |
           git config --global user.name "evalratchet-ci"
           git config --global user.email "ci@example.invalid"
-      - name: Install bubblewrap for the agent-trial sandbox tests
+      - name: Install bubblewrap for the trial sandbox tests
         run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
       - run: uv sync
       - run: uv run pytest
