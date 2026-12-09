@@ -468,3 +468,45 @@ def test_given_a_locked_directory_swapped_for_a_link_after_its_check_when_restor
     assert swapped == ["checks"]
     assert code == 2, data
     assert stat.S_IMODE(locked.stat().st_mode) == 0o500
+
+
+def chain_repo(tmp_path: Path) -> Repo:
+    """`checks/run -> safe/../evil` reads lexically as the protected `checks/evil`, but
+    `checks/safe` is a link to `other/deep/x`, so the kernel resolves it to the unprotected
+    `other/deep/evil`."""
+    repo = Repo(
+        tmp_path,
+        {"checks/evil": "exit 1\n", "other/deep/x/keep.txt": "x\n", "other/deep/evil": "exit 1\n"},
+        ["checks", "other/deep/x"],
+        "printf 'exit 0\\n' > other/deep/evil",
+        ["sh", "checks/run"],
+    )
+    commit_link(repo, "checks/safe", "../other/deep/x")
+    repo.commit = commit_link(repo, "checks/run", "safe/../evil")
+    return repo
+
+
+def test_given_a_protected_link_chain_that_resolves_to_an_unprotected_file_when_run_then_the_config_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = chain_repo(tmp_path)
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'checks/run'" in data["error"] and "other/deep/evil" in data["error"]
+
+
+def test_given_a_pinned_link_chain_that_resolves_to_an_unprotected_file_when_run_then_the_trial_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = chain_repo(tmp_path)
+    (repo.root / "checks" / "run").unlink()
+    (repo.root / "checks" / "run").write_text("exit 1\n", encoding="utf-8")
+    git(repo.root, "commit", "-qam", "no chain at the head")
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'checks/run'" in data["error"] and "other/deep/evil" in data["error"]
+    assert [repo.store.read_records(r) for r in repo.store.run_ids()] in ([], [[]])

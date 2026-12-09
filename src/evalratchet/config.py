@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-import posixpath
 import re
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -383,13 +383,78 @@ def covers(prefix: str, rel: str) -> bool:
     return rel == prefix or rel.startswith(prefix + "/")
 
 
-def link_target(link: str, target: str) -> str | None:
-    """The repository-relative path a relative symlink at `link` names, or None when the
-    target is absolute or climbs out of the repository."""
-    if target.startswith("/"):
-        return None
-    joined = posixpath.normpath(posixpath.join(posixpath.dirname(link), target))
-    return None if joined == ".." or joined.startswith("../") else joined
+MAX_LINK_HOPS = 40  # the kernel's own limit on links in one path resolution
+_PATH_OPEN = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def resolve_chain(root: Path, rel: str) -> tuple[str, list[str], bool] | None:
+    """Resolve `rel` inside the tree at `root` the way the kernel would, one component at a time
+    from directory descriptors opened with O_NOFOLLOW, reading each link it meets and never
+    following one implicitly. Returns (the terminal path, every link passed through in order,
+    whether the terminal exists), or None when the chain leaves the tree, names an absolute
+    target or passes more than MAX_LINK_HOPS links."""
+    fds = [os.open(root, _PATH_OPEN)]
+    names: list[str] = []
+    links: list[str] = []
+    pending = list(reversed(rel.split("/")))
+    try:
+        while pending:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not names:
+                    return None
+                names.pop()
+                os.close(fds.pop())
+                continue
+            try:
+                st = os.stat(part, dir_fd=fds[-1], follow_symlinks=False)
+            except FileNotFoundError:
+                rest = [p for p in reversed(pending) if p not in ("", ".")]
+                if ".." in rest:
+                    return None
+                return "/".join([*names, part, *rest]), links, False
+            here = "/".join([*names, part])
+            if stat.S_ISLNK(st.st_mode):
+                links.append(here)
+                target = os.readlink(part, dir_fd=fds[-1])
+                if target.startswith("/") or len(links) > MAX_LINK_HOPS:
+                    return None
+                pending.extend(reversed(target.split("/")))
+                continue
+            if not pending:
+                return here, links, True
+            if not stat.S_ISDIR(st.st_mode):
+                return None
+            fds.append(os.open(part, _PATH_OPEN, dir_fd=fds[-1]))
+            names.append(part)
+        return "/".join(names), links, True
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def chain_problem(root: Path, link: str, rels: list[str], written: set[str] | None) -> str | None:
+    """Why a protected link at `link` is not safe to grade through, or None when it is: its
+    terminal target and every link on the way must be under a protected path and, against the
+    pinned tree (`written` given), each restored by the engine."""
+    chain = resolve_chain(root, link)
+    if chain is None:
+        return "cannot be resolved inside the repository"
+    terminal, links, exists = chain
+    if not exists:
+        return f"resolves to {terminal!r}, which does not exist"
+    for path in [*links, terminal]:
+        if not any(covers(r, path) for r in rels):
+            return f"resolves through {path!r}, which no protected path covers"
+    if written is not None:
+        for path in links:
+            if path not in written:
+                return f"resolves through {path!r}, which the restore does not write"
+        if not any(covers(terminal, w) for w in written):
+            return f"resolves to {terminal!r}, which the restore does not write"
+    return None
 
 
 def _links_under(path: Path) -> list[Path]:
@@ -422,12 +487,12 @@ def _check_protected(cfg: Config, cfg_path: Path) -> None:
     for rel in rels:
         for link in _links_under(root / rel):
             name = link.relative_to(root).as_posix()
-            target = link_target(name, os.readlink(link))
-            if target is None or not any(covers(r, target) for r in rels):
+            problem = chain_problem(root, name, rels, None)
+            if problem is not None:
                 raise ConfigError(
                     f"{cfg_path}: integrity.protected_paths: {name!r} is a symlink to "
-                    f"{os.readlink(link)!r}, which no protected path inside the repository "
-                    "covers; protect its target too"
+                    f"{os.readlink(link)!r} that {problem}; protect every link and the target "
+                    "it reaches, or replace the link"
                 )
 
 

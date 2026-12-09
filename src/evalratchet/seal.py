@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from evalratchet.config import covers, git_toplevel, link_target
+from evalratchet.config import chain_problem, covers, git_toplevel
 from evalratchet.errors import EnvironmentRefused, IntegrityRefused, SealRefused
 
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
@@ -708,19 +708,15 @@ def restore_protected(
             if mode not in _FILE_MODES and mode != _LINK_MODE:
                 raise SealRefused(f"{path!r} has mode {mode}, which is not a file or a link")
         blobs = _read_blobs(template, sorted({oid for _, oid, _ in entries}))
-        written = [path for _, _, path in entries]
+        written = {path for _, _, path in entries}
         for mode, oid, path in entries:
             if mode != _LINK_MODE:
                 continue
-            target = link_target(path, os.fsdecode(blobs[oid]))
-            if (
-                target is None
-                or not any(covers(r, target) for r in rels)
-                or not any(covers(target, w) for w in written)
-            ):
+            problem = chain_problem(template, path, rels, written)
+            if problem is not None:
                 raise SealRefused(
                     f"{path!r} is a symlink at the pinned commit to "
-                    f"{os.fsdecode(blobs[oid])!r}, which the restore does not write"
+                    f"{os.fsdecode(blobs[oid])!r} that {problem}"
                 )
     except SealRefused as exc:
         raise IntegrityRefused(f"cannot restore protected paths before grading: {exc}") from exc
