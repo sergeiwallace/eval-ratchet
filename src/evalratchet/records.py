@@ -87,6 +87,24 @@ class CommandSpec(Strict):
     env: list[str] = Field(default_factory=list)
 
 
+PAID_PLUGIN_GRADERS = ("llm", "baseline")
+
+
+class PluginSpec(Strict):
+    """A `claude-plugin` case: where the plugin sits in the clone and the runner's own graders."""
+
+    path: str = "."
+    graders: list[dict[str, Any]] = Field(min_length=1)
+
+    @field_validator("graders")
+    @classmethod
+    def _free_graders(cls, graders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        paid = [g.get("type") for g in graders if g.get("type") in PAID_PLUGIN_GRADERS]
+        if paid:
+            raise ValueError(f"paid plugin graders {paid} are not budgeted by the ledger")
+        return graders
+
+
 class AdversarialResult(Strict):
     id: str
     expected_failure: str
@@ -125,6 +143,7 @@ class EvalCase(Record):
     grants: list[str] = Field(default_factory=list)
     graders: list[GraderSpec] = Field(min_length=1)
     command: CommandSpec | None = None
+    plugin: PluginSpec | None = None
     vocabulary_exempt: list[str] = Field(default_factory=list)
     validation: Validation | None = None
 
