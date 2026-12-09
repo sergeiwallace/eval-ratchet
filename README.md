@@ -50,8 +50,10 @@ evalratchet compare <baseline-run-id> <candidate-run-id>
 ```
 
 The verdict is `keep`, `hold-for-confirmation` (a reliable case failed at least once; run
-`compare --confirm` to settle it), or `revert`. Exit codes are listed in
-[docs/contracts.md](docs/contracts.md#7-cli).
+`compare --confirm` to settle it), `revert`, or, when a listed human waived a confirmed
+regression, `keep-with-waiver` (`waiver-pending` while the waiver does not validate). Exit codes
+are listed in [docs/contracts.md](docs/contracts.md#7-cli). `evalratchet report --compare
+<baseline>__<candidate> --format markdown` prints a short report for a pull request.
 
 ## The four loops
 
@@ -85,7 +87,7 @@ When an agent writes a harness fix, the engine keeps it honest without trusting 
 ## Agents and telemetry
 
 `evalratchet mcp` serves the commands as MCP tools over stdio (`list_suites`, `validate`,
-`run_suite`, `report`, `compare`, `verify`); each returns the JSON the CLI's `--json` prints. For
+`run_suite`, `report`, `compare`, `rounds`, `verify`); each returns the JSON the CLI's `--json` prints. For
 Claude Code, install the plugin in [plugins/claude-code](plugins/claude-code), which registers
 that server and adds a skill for validating, running, reading and verifying suites. Set
 `[telemetry] otlp_endpoint` to send run, trial and grade spans to an OpenTelemetry collector;

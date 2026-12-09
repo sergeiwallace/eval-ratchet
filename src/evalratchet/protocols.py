@@ -65,6 +65,9 @@ class TrialResult:
     cost_usd: float | None = 0.0  # None: a spending runner could not read what it spent
     usage: dict[str, Any] = field(default_factory=dict)
     refusal: str | None = None  # set when the host, not the case, stopped the trial
+    # The same launch's no-plugin arm, for a runner that plays both: graded like the trial and
+    # recorded under plugin_arm `without` in the run's control sibling.
+    control: TrialResult | None = None
 
 
 @runtime_checkable

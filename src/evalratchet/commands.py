@@ -89,10 +89,20 @@ def run(
         artifact_digest=artifact_digest,
         commit=commit,
     )
-    records = Store(cfg.records_path).read_records(result.run_id)
-    totals = {o: sum(1 for r in records if r.outcome == o) for o in ("pass", "fail", "error")}
-    code = EXIT_OK if totals["fail"] == totals["error"] == 0 else EXIT_FAILING
-    return {"run": result.model_dump(mode="json"), "totals": totals}, result.run_id, code
+    store = Store(cfg.records_path)
+
+    def totals_of(run_id: str) -> dict[str, int]:
+        records = store.read_records(run_id)
+        return {o: sum(1 for r in records if r.outcome == o) for o in ("pass", "fail", "error")}
+
+    totals = totals_of(result.run_id)
+    payload: dict[str, Any] = {"run": result.model_dump(mode="json"), "totals": totals}
+    failing = totals["fail"] + totals["error"]
+    if result.negative_control_run_id:
+        control = totals_of(result.negative_control_run_id)
+        payload["negative_control"] = {"run_id": result.negative_control_run_id, "totals": control}
+        failing += control["fail"] + control["error"]
+    return payload, result.run_id, EXIT_OK if failing == 0 else EXIT_FAILING
 
 
 def report_text(data: dict[str, Any], summary: bool) -> str:
@@ -123,8 +133,63 @@ def report(cfg: Config, run_id: str, summary: bool = False) -> Outcome:
     return data, report_text(data, summary), EXIT_OK
 
 
-def compare(cfg: Config, baseline_run_id: str, candidate_run_id: str) -> Outcome:
-    raise NotImplementedError(f"compare is {NOT_IMPLEMENTED}")
+def report_comparison(cfg: Config, comparison_id: str, fmt: str = "text") -> Outcome:
+    """A comparison's standing record; `markdown` is the advisory report for a pull request."""
+    from evalratchet.report import payload
+    from evalratchet.store import Store
+
+    data = payload(Store(cfg.records_path), comparison_id)
+    if fmt == "markdown":
+        return data, data["markdown"].rstrip("\n"), EXIT_OK
+    if "comparison" in data:
+        return data, compare_text(data["comparison"]), EXIT_OK
+    refusal = data["refusal"]
+    return data, f"{comparison_id}: refused (exit {refusal['exit_code']})", EXIT_OK
+
+
+def compare_text(data: dict[str, Any]) -> str:
+    lines = [f"{data['comparison_id']}: {data['verdict']} (promotable={data['promotable']})"]
+    for name in ("regressions", "improvements", "changed_not_decisive"):
+        for c in data[name]:
+            status = f" [{c['status']}]" if c.get("status") else ""
+            lines.append(
+                f"  {name}: {c['case_id']} baseline {c['baseline_passes']}/"
+                f"{c['baseline_trials']}, candidate {c['candidate_passes']}/"
+                f"{c['candidate_trials']}{status}"
+            )
+    lines.extend(f"  refused: {r}" for r in data.get("refusals", []))
+    return "\n".join(lines)
+
+
+def compare(
+    cfg: Config, baseline_run_id: str, candidate_run_id: str, confirm: bool = False
+) -> Outcome:
+    """Compare a candidate with its baseline; the exit code follows the verdict (contract 7)."""
+    from evalratchet.compare import VERDICT_EXIT, compare_runs
+
+    cmp = compare_runs(cfg, baseline_run_id, candidate_run_id, confirm=confirm)
+    data = cmp.model_dump(mode="json")
+    return data, compare_text(data), VERDICT_EXIT[cmp.verdict]
+
+
+def rounds(cfg: Config) -> Outcome:
+    """The useful-round count that gates the nightly job (design T-2.3)."""
+    from evalratchet.rounds import useful_rounds
+
+    data = useful_rounds(cfg)
+    state = "allowed" if data["nightly_allowed"] else "not allowed"
+    text = (
+        f"{data['useful']} of {data['rounds']} round(s) useful; nightly job {state} "
+        f"(needs {data['required']})"
+    )
+    return data, text, EXIT_OK
+
+
+def mark_useful(cfg: Config, comparison_id: str, by: str, reason: str) -> Outcome:
+    from evalratchet.rounds import mark_useful as mark
+
+    cmp = mark(cfg, comparison_id, by, reason)
+    return cmp.model_dump(mode="json"), f"{comparison_id}: marked useful by {by}", EXIT_OK
 
 
 def verify(cfg: Config, run_id: str, rerun: bool = False) -> Outcome:

@@ -63,6 +63,11 @@ class EnvironmentRefused(Refusal):
     """The host could not run the trial (an expired credential, for example): not a failure."""
 
 
+class KeyMismatch(Refusal):
+    """Runs that differ outside their declared candidate dimension, or whose membership is
+    missing or duplicated: `compare` refuses and names each difference."""
+
+
 class IntegrityRefused(EnvironmentRefused):
     """A trial process could write a protected path or read the record store: the round stops
     before any grader runs and no record is written."""

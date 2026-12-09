@@ -33,10 +33,14 @@ runner = "command"                     # default runner for cases that name none
 split = "development"                  # development | sealed
 blocking = false                       # a blocking suite refuses any spending runner that
                                        # has no per-trial cost cap
+# negative_control = "<suite>"         # optional: another configured suite that runs beside
+                                       # every candidate round on the same candidate value
+                                       # (section 5.1)
 
 [runners.command]                      # per-runner settings; keys are runner-defined
 timeout_s = 120
 ro_paths = []                          # extra read-only mounts in the trial sandbox (11.2)
+rw_paths = []                          # extra read-write mounts; may not cover a protected path
 
 [runners.claude-cli]                   # section 3.1; claude-plugin takes the same keys
 model = "claude-sonnet-x"              # recorded in the comparability key; priced below
@@ -76,11 +80,20 @@ cache_write_usd_per_mtok = 3.75        # optional; the worst-case input rate is 
 confirm_trials = 10                    # trials per arm in a confirmation run
 confidence = 0.95
 
+[anchors]
+dir = ""                               # empty = <cases_dir>/.anchors; <dir>/<grader type>/<id>.toml
+
+[ablation]
+clauses = []                           # [{id = "...", without = "<commit or digest>"}]: the
+                                       # candidate with that clause left out; two or more turn on
+                                       # the leave-one-out ablation after a keep
+
 [judges]
 policy_ref = ""                        # empty = every model judge is advisory
 
 [waivers]
 authorities = []                       # [{id = "...", kind = "human"}]; empty = no waiver validates
+                                       # and no round can be marked useful
 
 [gate]
 blocking = false                       # the consumer's context-file gate; advisory while false
@@ -173,8 +186,8 @@ that only lacks the tool.
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
 fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`. The process
 runs in the trial sandbox (section 11.2), so it sees only the clone, its `HOME`, the system
-directories, the directories holding `argv[0]` and the `requires` executables, and
-`[runners.command] ro_paths`.
+directories, the directories holding `argv[0]` and the `requires` executables,
+`[runners.command] ro_paths` read-only and `rw_paths` read-write.
 
 A case for the `claude-plugin` runner carries a `[plugin]` table (section 3.1):
 
@@ -350,7 +363,9 @@ class Grader(Protocol):
 
 `GraderResult`: `type`, `passed` (bool, or null for indeterminate), `blocking` (the case's flag
 AND the grader's authority: a non-deterministic grader is never blocking until a calibration under
-`judges.policy_ref` allows it), `detail` (short string, no transcript content), and for judges
+`judges.policy_ref` allows it), `deterministic` (the grader's kind, stamped by the engine; false
+for a model judge even when it blocks; this, not `blocking`, decides AD-5 promotability),
+`detail` (short string, no transcript content), and for judges
 `judge_id`, `judge_family`, `pair_id`, `presentation_order`.
 
 A trial's outcome is `pass` when every blocking grader passed, `fail` when any blocking grader
@@ -364,11 +379,16 @@ Model section exactly; the engine adds `schema_version` to each.
 
 - `EvalCase`: section 2.
 - `SuiteRun`: `run_id`, `suite`, `arm` (`baseline | candidate`), `plugin_arm` (`with | without |
-  null`), `split`, `candidate_dimension`, `case_set_sha256`, `trial_count`, `member_record_ids[]`,
+  null`), `split`, `candidate_dimension`, `case_set_sha256`, `trial_count`, `case_ids[]` (the
+  cases the run was launched over, fixed at run start), `member_record_ids[]`,
   `normalized_key_sha256`, `state` (`running | complete | kept | reverted | invalid`),
   `started_at`, `ended_at`, `solved_cases` (cases whose every trial passed),
   `cost_per_solved_case_usd` and `wall_seconds_per_solved_case` (both null when `solved_cases` is
-  0 or a cost is unknown).
+  0 or a cost is unknown), `purpose` (`round | confirmation | ablation`), `comparison_id` (the
+  comparison a confirmation or ablation run serves, or the one that kept or reverted a round),
+  `negative_control_run_id` (the control suite's run beside a candidate round), `ablation_clause`,
+  `confirmation_attempt` (shared by both arms of one `--confirm` launch; only a pair from one
+  attempt confirms) and `control_of` (on a no-plugin arm: the `with` run it was launched beside).
 - `RoundRecord` (one per case trial): `record_id`, `run_id`, `arm`, `plugin_arm`, `case_id`,
   `trial`, `invocation_id`, `writer_id`, `author_family`, `seal_tier`, `dependence` (`seed`,
   `order_index`, `host`, `time_bucket`, `provider_cache_state`, `process_id`, `dependent_group`),
@@ -386,8 +406,16 @@ Model section exactly; the engine adds `schema_version` to each.
   `regressions[]`, `improvements[]`, `unchanged[]`, `changed_not_decisive[]`,
   `confirmation_run_ids[]`, `verdict` (`keep | revert | hold-for-confirmation | waiver-pending |
   keep-with-waiver`), `promotable` (bool), `waiver_ref`, `review_outcome`, `reviewed_by`,
-  `reviewed_at`. Each list entry is `{case_id, baseline_passes, baseline_trials, candidate_passes,
-  candidate_trials}`.
+  `reviewed_at`, `comparison_id`, `split`, `compared_at`, `refusals[]` (what stopped a launch the
+  comparison asked for), `waiver_problems[]`, `negative_control` (`{suite, comparison_id,
+  run_ids, verdict}` or null), `ablation` (`[{clause_id, run_id, verdict_changed,
+  changed_case_ids}]`, null when no ablation applies), `useful`, `marked_useful_by`,
+  `marked_useful_at`, `marked_useful_reason`. Each list entry is `{case_id, baseline_passes,
+  baseline_trials, candidate_passes, candidate_trials, status, confirmation}`: `status` is
+  `suspected`, `confirmed` or `not-confirmed` (null for unchanged and plain changed cases), and
+  `confirmation` holds the same four counts from the confirmation run.
+- `ComparisonRefusal`: `comparison_id`, `baseline_run_id`, `candidate_run_id`, `error`,
+  `exit_code`, `differences[]`, `refused_at`. While it stands the pair has no verdict.
 - `WaiverRecord`, `BudgetLedger`, `JudgeCalibration`: as in the design's Data Model.
 - `VerifierVerdict`: section 11.4.
 
@@ -399,6 +427,9 @@ Model section exactly; the engine adds `schema_version` to each.
   runs/<run_id>/records.jsonl        append-only; one RoundRecord per line, hash-chained
   runs/<run_id>/artifacts/<case_id>/<trial>/   stdout, stderr, transcript, diff
   comparisons/<baseline>__<candidate>.json
+  comparisons/<baseline>__<candidate>.refused.json      the pair's ComparisonRefusal
+  comparisons/<baseline>__<candidate>.superseded.json   the verdict a later refusal withdrew
+  waivers/<baseline>__<candidate>/<waiver_id>.json      WaiverRecords filed for that comparison
   ledgers/<run_id>.json
   admissions/<admission_id>/<label>/ each admission trial's stdout, stderr and transcript
   logs/<run_id>.jsonl                structured log events
@@ -414,9 +445,69 @@ recomputes the chain and every signature and refuses any break.
 
 `run_id` format: `<project>-<suite>-<UTC yyyymmddThhmmssZ>-<8 hex>`.
 
-Reserved for a later version (names only, not built): `[[suites]] negative_control = "<suite>"`;
-Comparison fields `negative_control` (`{suite, run_ids, verdict}`) and `ablation`
-(`[{clause_id, verdict_changed}]`); `compare` running baseline and candidate trials alternately.
+Confirmation, ablation and negative-control runs get ordinary run ids and name what they serve in
+`purpose`, `comparison_id` and `negative_control_run_id`; a no-plugin arm's run id is the `with`
+run's id plus `-without`.
+
+### 5.1 Comparison rules
+
+`compare` refuses (exit 2, with a ComparisonRefusal) unless both runs are complete, their chains
+verify, each holds exactly one record per trial for every case in its `case_ids` and none for
+any other case (a missing case is named), their suite, split, case set, trial
+count and plugin arm match, and every case's comparability key is equal outside the candidate's
+one declared dimension, which does differ. A key whose `anchor_set_version` starts with
+`not-comparable:` refuses the round. A refusal moves any earlier verdict for the pair to
+`.superseded.json` and returns a state it set on the candidate to `complete`. `latest` selects
+the most recent kept (or, before any keep, complete) baseline-arm round of the same suite, case
+set, trial count and normalized key that ended before the candidate started; a named baseline
+that is not that run is refused. A no-plugin arm as the baseline of its own `with` run is a plugin
+delta: it measures the plugin, sets no state and is not a round.
+
+A case that passed every baseline trial and not every candidate trial is a suspected regression;
+the reverse is a suspected improvement; any other move is changed, not decisive, and stays out of
+the verdict. A suspected regression holds the verdict (`hold-for-confirmation`, exit 3) until a
+fresh run of both arms at `confirm_trials`, launched by `compare --confirm` with the arms
+alternating trial by trial on one ledger, settles it; the same run settles any suspected
+improvement. A suspected improvement does not hold the verdict, and it is never reported as
+confirmed until a confirmation run confirms it. A regression is confirmed when the candidate's
+one-sided Clopper-Pearson lower bound on failure rate (at `confidence`) exceeds the baseline's
+upper bound; an improvement when the candidate's upper bound is below the baseline's lower bound.
+A case the confirmation does not confirm moves to changed, not decisive.
+
+A confirmed regression returns `revert` (exit 4) unless validating waivers cover it:
+`keep-with-waiver` when they cover every confirmed regression, `waiver-pending` (exit 3) when a
+waiver is filed but does not validate. A waiver validates only when it names this pair, lists the
+case, carries evidence, scope and an authority reference, has not expired, and its `authorized_by`
+is a `human` in `[waivers] authorities`; a file that does not load as a WaiverRecord, such as a
+free-text reason, never validates. `promotable` is false for every verdict but `keep` and
+`keep-with-waiver`, and a `keep-with-waiver` is not promotable on the sealed split or when the
+confirmation run's candidate failed a deterministic blocking grader on a waived regression; `require_promotable(*comparisons)`
+refuses unless each given comparison is promotable. A `keep` or `keep-with-waiver` sets the
+candidate run `kept`, a `revert` sets it `reverted`.
+
+A suite with `negative_control` runs that suite on every candidate round's candidate value; the
+control run is compared with its own latest baseline, and its verdict folds into the round's by
+severity (`keep` < `keep-with-waiver` < `hold-for-confirmation` < `waiver-pending` < `revert`). A
+candidate round missing its control run is refused. With two or more `[ablation] clauses` and a
+`keep`, `compare --confirm` runs the candidate once per clause with that clause left out
+(`harness_commit` or `artifact_digest` dimensions only); a clause whose removal changes no case's
+solved state is reported dead (`verdict_changed = false`).
+
+A round is useful when it surfaced a confirmed regression or improvement, in itself or its
+negative control, or when a human in `[waivers] authorities` marked it with `mark-useful`. A mark
+survives a re-run of the pair. While fewer than two rounds are useful, `rounds` reports
+`nightly_allowed = false`; the negative control's nested comparison and a plugin delta are not
+rounds.
+
+### 5.2 Anchor sets
+
+`<anchors dir>/<grader type>/<anchor_id>.toml` holds `schema_version = 1`, `anchor_id`, `spec`
+(the grader spec), `expected` (the `passed` verdict the grader must return) and the trial result
+to grade: `exit_state`, `exit_code`, `stdout`, `stderr`, `tool_calls`, `files` (workspace path to
+text). Every round grades the anchor sets its cases' graders use before any trial starts. A
+case's `anchor_set_version` is `sha256:` over its graders' components, each the anchor set's
+digest when it passes or the grader's code digest when it has none; a failing anchor set makes it
+`not-comparable:<types>`. `validate` reports a malformed or failing anchor.
 
 ## 6. Sealing tiers
 
@@ -453,7 +544,10 @@ evalratchet admit CASE_DIR [--reviewer ...] run admission (reference, null, adve
 evalratchet run --suite NAME [--arm baseline|candidate] [--candidate-dimension FIELD]
                 [--trials K] [--case ID ...] [--artifact-digest SHA] [--commit SHA]
 evalratchet report RUN_ID [--summary] [--json]
-evalratchet compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--confirm] [--json]
+evalratchet report --compare COMPARISON_ID [--format text|markdown] [--json]
+evalratchet compare BASELINE_RUN_ID|latest CANDIDATE_RUN_ID [--confirm] [--json]
+evalratchet rounds [--json]                 count useful rounds; nightly_allowed at two
+evalratchet mark-useful COMPARISON_ID --by ID --reason TEXT
 evalratchet verify RUN_ID                   recompute the chain and every signature
 evalratchet verify --rerun COMPARISON_ID    re-execute the deciding comparison (section 11.5)
 evalratchet trace RUN_ID --case ID [--trial N] [--allow PATH ...]
@@ -477,11 +571,26 @@ payload adds `admission_id` and `trials`: for each of `reference`, `null` and
 `passed`, `blocking`, `detail`) and `stdout_path` and `stderr_path` under
 `<records_dir>/admissions/<admission_id>/`.
 
+`compare` writes the Comparison (section 5.1) and exits by its verdict. With `--confirm` it
+launches what the verdict needs, through the engine and the budget ledger: the confirmation run
+for a suspected case and, after a keep, the ablation runs. `--confirm` can reproduce an arm only
+when the candidate dimension is `harness_commit` or `artifact_digest`; for any other dimension,
+or when the config no longer reproduces an arm's key, the launch is refused before any trial, the
+held comparison records why in `refusals`, and the command exits 2.
+
+`report --compare ID --format markdown` prints the advisory report a consumer posts on a pull
+request: the verdict first, then decisive cases with their status and confirmation counts,
+changed-not-decisive cases with both arms' pass counts and bounds, cost and wall time per solved
+case for each run, the negative control and ablation when present, and refusals. A refused pair
+prints a report that says it has no verdict and names each difference. The report is built from
+records only, never from a prompt, artifact or transcript, and replaces absolute paths with
+`<path>`. `--json` returns `{comparison | refusal, markdown}`.
+
 Exit codes, fixed:
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; for `compare`, verdict `keep` |
+| 0 | Success; for `compare`, verdict `keep` or `keep-with-waiver` |
 | 1 | Internal error |
 | 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), a trial that could reach a protected path, key mismatch, chain broken or a signature refused, a fix diff refused or failed by its verifier |
 | 3 | `compare` verdict `hold-for-confirmation` or `waiver-pending`; `fix gate` decision `hold` |
@@ -499,7 +608,8 @@ Exit codes, fixed:
 | `validate` | none | `validate --json` |
 | `run_suite` | `suite`, `arm` (default `baseline`), `trials?`, `cases?`, `candidate_dimension?`, `artifact_digest?`, `commit?` | `run --json`: the SuiteRun as the store holds it, and `totals` |
 | `report` | `run_id` | `report --json` |
-| `compare` | `baseline_run_id`, `candidate_run_id` | not implemented in this version: the error below, `exit_code` 1 |
+| `compare` | `baseline_run_id` (a run id or `latest`), `candidate_run_id`, `confirm` (default false) | `compare --json`: the Comparison; a refusal is an error naming each difference |
+| `rounds` | none | `rounds --json`: `{rounds, useful, useful_comparison_ids, required, nightly_allowed}` |
 | `verify` | `run_id` | `verify --json` |
 | `read_trace` | `run_id`, `case_id`, `trial` (default 1), `allow?` | `trace --json` |
 | `fix_brief` | none | `fix brief --json`: `{header, sentence}` |
@@ -523,16 +633,42 @@ verifying suites.
 
 ```python
 from evalratchet import load_config, run_suite, compare_runs, verify_run, report
+from evalratchet import require_promotable, useful_rounds, mark_useful
 
 cfg = load_config("evalratchet.toml")
 run = run_suite(cfg, suite="example", arm="baseline")      # -> SuiteRun
-cmp = compare_runs(cfg, baseline_run_id, candidate_run_id)  # -> Comparison
+cmp = compare_runs(cfg, "latest", candidate_run_id, confirm=True)  # -> Comparison
+require_promotable(cmp)                  # raises PromotionRefused (exit 2) unless promotable
+useful_rounds(cfg)                       # -> the `rounds --json` payload
+mark_useful(cfg, comparison_id, by="maintainer", reason="kept the new clause")  # -> Comparison
 
 from evalratchet import DETERRENCE_SENTENCE, check_fix_diff, record_verdict, fix_gate
 check_fix_diff(cfg, base, head)                     # raises FixDiffRefused naming each path
 record_verdict(cfg, base, head, "fixer", "claude", "reviewer", "agent", "codex", "pass")
 fix_gate(cfg, base, head, "fixer", "claude")["decision"]   # "ship" or "hold"
 ```
+
+A refused `compare_runs` raises the same `Refusal` (or `KeyMismatch`) the CLI reports, after
+writing the pair's ComparisonRefusal.
+
+## 10. Telemetry and logs
+
+Spans: `evalratchet.run` (attributes `evalratchet.run_id`, `evalratchet.suite`,
+`evalratchet.arm`), `evalratchet.trial` (`evalratchet.case_id`, `evalratchet.trial`,
+`gen_ai.request.model` when known), `evalratchet.grade` (`evalratchet.grader.type`). The
+attribute `gen_ai.request.model` is the OpenTelemetry GenAI semantic convention's name; the rest
+have none and use the `evalratchet.` prefix. Logs are structlog events with `run_id`, `case_id`
+and `trial` bound, written to stderr and to `logs/<run_id>.jsonl`. Neither ever carries prompt,
+transcript or secret content.
+
+Spans use `opentelemetry-api` only. With `telemetry.otlp_endpoint` empty they go to the host
+process's tracer provider, a no-op unless it installed an SDK. With an endpoint, every command
+builds its own SDK provider (extra `otel`; resource `service.name = evalratchet`) with a batch
+span processor and the OTLP/HTTP protobuf exporter (5 s timeout per request), leaves the global
+provider untouched, and flushes when the command ends. A failed export logs one
+`telemetry.export_failed` warning (endpoint without user info, and the reason) and drops the rest
+of that command's spans; the run completes. An endpoint with no `otel` extra installed refuses
+the command (exit 2) and names the install line.
 
 ## 11. Loop-4 integrity
 
@@ -562,7 +698,8 @@ place a mount makes it visible. Any success aborts the round before a grader run
 reason naming each `writable` or `readable` path, no RoundRecord written); so does a probe that
 cannot run, and a launch given no protected paths. The `command` runner runs its process inside
 the same trial sandbox (the clone and `HOME` read-write; the system directories, the directories
-of its executable and its `requires` executables, and `[runners.command] ro_paths` read-only), so
+of its executable and its `requires` executables, and `[runners.command] ro_paths` read-only;
+`rw_paths` read-write, which the check refuses when one covers a protected path), so
 a host where bwrap cannot build a namespace refuses every round. The `inspect` runner runs the
 Inspect process in the same sandbox (section 3.3), and the Claude Code runners are probed in their
 agent sandbox. `TrialWorkspace.protected` carries the paths; the engine always sets it.
@@ -635,22 +772,3 @@ Field paths are dotted with `[]` for list elements. The default allowlist keeps 
 `usage` and `message.usage`. `--allow` adds paths such as `message.content[].text`; each added
 value is scanned like the rest. Without the extra the command refuses (exit 2) and names the
 install line.
-
-## 10. Telemetry and logs
-
-Spans: `evalratchet.run` (attributes `evalratchet.run_id`, `evalratchet.suite`,
-`evalratchet.arm`), `evalratchet.trial` (`evalratchet.case_id`, `evalratchet.trial`,
-`gen_ai.request.model` when known), `evalratchet.grade` (`evalratchet.grader.type`). The
-attribute `gen_ai.request.model` is the OpenTelemetry GenAI semantic convention's name; the rest
-have none and use the `evalratchet.` prefix. Logs are structlog events with `run_id`, `case_id`
-and `trial` bound, written to stderr and to `logs/<run_id>.jsonl`. Neither ever carries prompt,
-transcript or secret content.
-
-Spans use `opentelemetry-api` only. With `telemetry.otlp_endpoint` empty they go to the host
-process's tracer provider, a no-op unless it installed an SDK. With an endpoint, every command
-builds its own SDK provider (extra `otel`; resource `service.name = evalratchet`) with a batch
-span processor and the OTLP/HTTP protobuf exporter (5 s timeout per request), leaves the global
-provider untouched, and flushes when the command ends. A failed export logs one
-`telemetry.export_failed` warning (endpoint without user info, and the reason) and drops the rest
-of that command's spans; the run completes. An endpoint with no `otel` extra installed refuses
-the command (exit 2) and names the install line.

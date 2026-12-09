@@ -10,15 +10,15 @@ import shutil
 import subprocess
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from evalratchet import plugins, telemetry
+from evalratchet import anchors, plugins, telemetry
 from evalratchet.budget import UNRESOLVED, Ledger, require_limits, trial_reservation_usd
 from evalratchet.cases import CANDIDATE_COMMIT, SELF_REPO, LoadedCase, case_set_sha256, load_suite
 from evalratchet.config import Config
@@ -66,6 +66,7 @@ class TrialOutcome:
     detail: str = ""
     admission: AdmissionReading | None = None
     stop: Refusal | None = None
+    control: TrialOutcome | None = None  # the same launch's no-plugin arm, graded
 
 
 def build_runner(cfg: Config, name: str) -> Runner:
@@ -151,7 +152,11 @@ def _grade(case: LoadedCase, result: TrialResult, ws: TrialWorkspace) -> list[Gr
                     detail=f"grader error: {type(exc).__name__}",
                 )
         authority = bool(getattr(grader, "deterministic", False))
-        results.append(res.model_copy(update={"blocking": g.blocking and authority}))
+        results.append(
+            res.model_copy(
+                update={"blocking": g.blocking and authority, "deterministic": authority}
+            )
+        )
     return results
 
 
@@ -220,9 +225,10 @@ def execute_trial(
     result: TrialResult | None = None
     commit: str | None = None
     grades: list[GraderResult] = []
+    control_grades: list[GraderResult] = []
     detail = ""
     try:
-        result, commit, grades = _run_sealed(
+        result, commit, grades, control_grades = _run_sealed(
             cfg, case, runner, spec, artifacts_dir, harness_commit, overlay, model, readings
         )
     except Refusal as exc:
@@ -242,9 +248,19 @@ def execute_trial(
         return TrialOutcome(
             "error", [], result, commit, str(refused)[:300], reading, stop or refused
         )
+    control = None
+    if result.control is not None:
+        control = TrialOutcome(
+            decide(result.control, control_grades),
+            control_grades,
+            result.control,
+            commit,
+            admission=reading,
+        )
     return TrialOutcome(
-        decide(result, grades), grades, result, commit, admission=reading, stop=stop
-    )
+        decide(result, grades), grades, result, commit, admission=reading, stop=stop,
+        control=control,
+    )  # fmt: skip
 
 
 def _run_sealed(
@@ -257,7 +273,7 @@ def _run_sealed(
     overlay: Path | None,
     model: str | None,
     readings: list[AdmissionReading | None],
-) -> tuple[TrialResult, str, list[GraderResult]]:
+) -> tuple[TrialResult, str, list[GraderResult], list[GraderResult]]:
     log = get_logger()
     reading = read_admission(cfg)
     readings.append(reading)
@@ -292,7 +308,13 @@ def _run_sealed(
             result = runner.run_trial(case.record, ws, spec)
             gradable = result.exit_state == "completed" and not result.refusal
             grades = _grade(case, result, ws) if gradable else []
-    return result, commit, grades
+            control = result.control
+            control_grades = (
+                _grade(case, control, ws)
+                if gradable and control is not None and control.exit_state == "completed"
+                else []
+            )
+    return result, commit, grades, control_grades
 
 
 def comparability_key(
@@ -303,6 +325,7 @@ def comparability_key(
     harness_commit: str | None,
     artifact_digest: str | None,
     seal_tier: str,
+    anchor_set_version: str | None = None,
 ) -> dict[str, Any]:
     return {
         "agent_model": identity.agent_model,
@@ -317,7 +340,7 @@ def comparability_key(
         },
         "judge_id": None,
         "case_set_sha256": case_set,
-        "anchor_set_version": None,
+        "anchor_set_version": anchor_set_version,
         "seal_tier": seal_tier,
     }
 
@@ -349,7 +372,41 @@ def solved_rates(records: list[RoundRecord]) -> dict[str, Any]:
     }
 
 
-def run_suite(
+@dataclass
+class PreparedRun:
+    """One arm of a round: checked, keyed and with its trial order drawn, not yet started."""
+
+    cfg: Config
+    run: SuiteRun
+    cases: list[LoadedCase]
+    runners: dict[str, Runner]
+    identities: dict[str, RunnerIdentity]
+    keys: dict[str, dict[str, Any]]
+    store: Store
+    harness_commit: str | None
+    order: list[tuple[LoadedCase, int]]
+    rng: random.Random
+    spends: bool
+    ledger: Ledger | None = None
+    members: list[str] = field(default_factory=list)
+    written: list[RoundRecord] = field(default_factory=list)
+    control: SuiteRun | None = None  # the no-plugin arm's sibling run, made on first use
+    control_members: list[str] = field(default_factory=list)
+    control_written: list[RoundRecord] = field(default_factory=list)
+
+    def runs(self) -> list[tuple[SuiteRun, list[str], list[RoundRecord]]]:
+        found = [(self.run, self.members, self.written)]
+        if self.control is not None:
+            found.append((self.control, self.control_members, self.control_written))
+        return found
+
+
+def key_differences(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
+    """The comparability-key fields whose values differ between two keys."""
+    return sorted(f for f in KEY_FIELDS if a.get(f) != b.get(f))
+
+
+def prepare_run(
     cfg: Config,
     suite: str,
     arm: str = "baseline",
@@ -358,10 +415,19 @@ def run_suite(
     case_ids: list[str] | None = None,
     artifact_digest: str | None = None,
     commit: str | None = None,
-) -> SuiteRun:
-    """Run every trial of a suite and return the completed SuiteRun."""
+    *,
+    purpose: str = "round",
+    comparison_id: str | None = None,
+    full_case_set: bool = False,
+    expect_keys: dict[str, dict[str, Any]] | None = None,
+) -> PreparedRun:
+    """Check a run request and build its keys and trial order. Nothing is written or launched.
+
+    `full_case_set` hashes the whole suite while only `case_ids` run, so a confirmation run over
+    a few cases keeps the case-set hash of the round it confirms. `expect_keys` refuses the run,
+    before anything starts, when a case's key differs from the one given.
+    """
     from evalratchet.admission import require_admitted
-    from evalratchet.logging import close_run_log, open_run_log
 
     if arm not in ("baseline", "candidate"):
         raise Refusal(f"arm must be baseline or candidate, not {arm!r}")
@@ -374,8 +440,11 @@ def run_suite(
     if cfg.seal.tier != "score":
         raise Refusal("seal tier 'block' is not available in this version; use 'score'")
     suite_cfg = cfg.suite(suite)
-    cases = load_suite(cfg, suite, case_ids)
-    for case in cases:
+    every_case = load_suite(cfg, suite, None if full_case_set else case_ids)
+    cases = every_case
+    if full_case_set and case_ids is not None:
+        cases = load_suite(cfg, suite, case_ids)
+    for case in every_case:
         require_admitted(case)
     runners: dict[str, Runner] = {}
     identities: dict[str, RunnerIdentity] = {}
@@ -399,7 +468,13 @@ def run_suite(
     if k < 1:
         raise Refusal("--trials must be at least 1")
     harness_commit = resolve_harness_commit(cfg, commit)
-    case_set = case_set_sha256(cases)
+    case_set = case_set_sha256(every_case)
+    checks = anchors.check_all(cfg, {g.type for c in cases for g in c.record.graders})
+    for check in checks.values():
+        if not check.passed:
+            get_logger().warning(
+                "anchors.failed", grader=check.grader_type, failures=list(check.failures)
+            )
     keys = {
         c.case_id: comparability_key(
             identities[c.runner],
@@ -409,86 +484,230 @@ def run_suite(
             harness_commit,
             artifact_digest,
             cfg.seal.tier,
+            anchors.version([checks[g.type] for g in c.record.graders]),
         )  # fmt: skip
         for c in cases
     }
+    if expect_keys is not None:
+        for case_id, key in sorted(keys.items()):
+            diff = key_differences(expect_keys.get(case_id, {}), key)
+            if diff:
+                raise Refusal(
+                    f"case {case_id}: this config does not reproduce the recorded key; "
+                    f"differs in {', '.join(diff)}"
+                )
 
-    store = Store(cfg.records_dir())
-    store.signer()  # the key exists before the first trial, so its reach check covers it
-    run_id = new_run_id(cfg.project.name, suite)
-    started = datetime.now(UTC)
     run = SuiteRun(
-        run_id=run_id,
+        run_id=new_run_id(cfg.project.name, suite),
         suite=suite,
         arm=arm,
         split=suite_cfg.split,
         candidate_dimension=candidate_dimension,
         case_set_sha256=case_set,
         trial_count=k,
+        case_ids=sorted(c.case_id for c in cases),
         member_record_ids=[],
         normalized_key_sha256=normalized_key(keys, candidate_dimension),
         plugin_arm=plugin_arms.pop() if len(plugin_arms) == 1 else None,
         state="running",
-        started_at=started,
+        started_at=datetime.now(UTC),
+        purpose=purpose,
+        comparison_id=comparison_id,
     )
-    store.write_suite_run(run)
-    ledger = Ledger(store.ledger_path(run_id), cfg.budget, run_id) if spending else None
-    open_run_log(store.log_path(run_id))
-    bind_contextvars(run_id=run_id)
-    log = get_logger()
     rng = random.Random(secrets.randbits(64))
     order = [(c, t) for c in cases for t in range(1, k + 1)]
     rng.shuffle(order)
-    members: list[str] = []
-    written: list[RoundRecord] = []
-    try:
-        with telemetry.run_span(run_id, suite, arm):
-            log.info("run.started", suite=suite, arm=arm, cases=len(cases), trials=k)
-            for index, (case, t) in enumerate(order):
-                bind_contextvars(case_id=case.case_id, trial=t)
-                spec = TrialSpec(run_id, case.case_id, t, rng.randrange(2**31), index, trials=k)
-                identity = identities[case.runner]
-                out = execute_trial(
-                    cfg,
-                    case,
-                    runners[case.runner],
-                    spec,
-                    store.artifacts_dir(run_id, case.case_id, t),
-                    harness_commit,
-                    model=identity.agent_model,
-                    ledger=ledger,
-                )
-                if not isinstance(out.stop, EnvironmentRefused):
-                    record = store.append_record(
-                        run_id,
-                        _record_fields(run, case, spec, out, keys[case.case_id], identity),
-                    )
-                    members.append(record.record_id)
-                    written.append(record)
-                log.info("trial.finished", outcome=out.outcome, detail=out.detail or None)
-                if out.stop is not None:
-                    raise out.stop
-            unbind_contextvars("case_id", "trial")
-            run = run.model_copy(
-                update={
-                    "member_record_ids": members,
-                    "state": "complete",
-                    "ended_at": datetime.now(UTC),
-                    **solved_rates(written),
-                }
-            )
-            store.write_suite_run(run)
-            log.info("run.finished", records=len(members))
-    except BaseException:
-        invalid = run.model_copy(
-            update={"member_record_ids": members, "state": "invalid", "ended_at": datetime.now(UTC)}
+    return PreparedRun(
+        cfg=cfg,
+        run=run,
+        cases=cases,
+        runners=runners,
+        identities=identities,
+        keys=keys,
+        store=Store(cfg.records_dir()),
+        harness_commit=harness_commit,
+        order=order,
+        rng=rng,
+        spends=bool(spending),
+    )
+
+
+def _step(prep: PreparedRun, case: LoadedCase, t: int, index: int) -> None:
+    run = prep.run
+    bind_contextvars(run_id=run.run_id, case_id=case.case_id, trial=t)
+    spec = TrialSpec(
+        run.run_id, case.case_id, t, prep.rng.randrange(2**31), index, trials=run.trial_count
+    )
+    identity = prep.identities[case.runner]
+    out = execute_trial(
+        prep.cfg,
+        case,
+        prep.runners[case.runner],
+        spec,
+        prep.store.artifacts_dir(run.run_id, case.case_id, t),
+        prep.harness_commit,
+        model=identity.agent_model,
+        ledger=prep.ledger,
+    )
+    if not isinstance(out.stop, EnvironmentRefused):
+        record = prep.store.append_record(
+            run.run_id, _record_fields(run, case, spec, out, prep.keys[case.case_id], identity)
         )
-        store.write_suite_run(invalid)
-        log.error("run.invalid", records=len(members))
+        prep.members.append(record.record_id)
+        prep.written.append(record)
+        if out.control is not None:
+            _record_control(prep, case, spec, out.control, identity)
+    get_logger().info("trial.finished", outcome=out.outcome, detail=out.detail or None)
+    if out.stop is not None:
+        raise out.stop
+
+
+def control_run_id(run_id: str) -> str:
+    return f"{run_id}-without"
+
+
+def _record_control(
+    prep: PreparedRun,
+    case: LoadedCase,
+    spec: TrialSpec,
+    out: TrialOutcome,
+    identity: RunnerIdentity,
+) -> None:
+    """Record the no-plugin arm of a trial in the run's sibling, `<run_id>-without`."""
+    if prep.control is None:
+        prep.control = prep.run.model_copy(
+            update={
+                "run_id": control_run_id(prep.run.run_id),
+                "arm": "baseline",
+                "plugin_arm": "without",
+                "candidate_dimension": None,
+                "control_of": prep.run.run_id,
+                "negative_control_run_id": None,
+                "case_ids": sorted(
+                    c.case_id for c in prep.cases if prep.identities[c.runner].plugin_arm == "with"
+                ),
+            }
+        )
+        prep.store.write_suite_run(prep.control)
+    control = prep.control
+    without = replace(identity, plugin_arm="without")
+    fields = _record_fields(control, case, spec, out, prep.keys[case.case_id], without)
+    fields["trace_ref"] = f"runs/{prep.run.run_id}/artifacts/{spec.case_id}/{spec.trial}/without"
+    record = prep.store.append_record(control.run_id, fields)
+    prep.control_members.append(record.record_id)
+    prep.control_written.append(record)
+
+
+def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
+    """Run the trials of one or more arms of a round and return their completed SuiteRuns.
+
+    Several arms run alternately, one trial of each in turn over the lead arm's shuffled order,
+    so drift in host load falls on every arm alike. Spending arms share one ledger, kept under
+    the lead arm's run id, so the round's hard limit covers all of them.
+    """
+    from evalratchet.logging import close_run_log, open_run_log
+
+    lead = preps[0]
+    for prep in preps:
+        prep.store.signer()  # the key exists before any trial, so the reach check covers it
+    plan = [(c.case_id, t) for c, t in lead.order]
+    for other in preps[1:]:
+        if sorted(plan) != sorted((c.case_id, t) for c, t in other.order):
+            raise Refusal("the arms of one round must run the same cases and trial counts")
+    by_id = [{c.case_id: c for c in p.cases} for p in preps]
+    if any(p.spends for p in preps):
+        shared = Ledger(lead.store.ledger_path(lead.run.run_id), lead.cfg.budget, lead.run.run_id)
+        for p in preps:
+            p.ledger = shared if p.spends else None
+    for p in preps:
+        p.store.write_suite_run(p.run)
+    log = get_logger()
+    logging_to: str | None = None
+    try:
+        with ExitStack() as spans:
+            for p in preps:
+                spans.enter_context(telemetry.run_span(p.run.run_id, p.run.suite, p.run.arm))
+            for index, (case_id, t) in enumerate(plan):
+                for p, cases in zip(preps, by_id, strict=True):
+                    if logging_to != p.run.run_id:
+                        open_run_log(p.store.log_path(p.run.run_id))
+                        logging_to = p.run.run_id
+                    if index == 0:
+                        log.info(
+                            "run.started",
+                            run_id=p.run.run_id,
+                            suite=p.run.suite,
+                            arm=p.run.arm,
+                            cases=len(p.cases),
+                            trials=p.run.trial_count,
+                        )
+                    _step(p, cases[case_id], t, index)
+            unbind_contextvars("case_id", "trial")
+            for p in preps:
+                done = [
+                    run.model_copy(
+                        update={
+                            "member_record_ids": members,
+                            "state": "complete",
+                            "ended_at": datetime.now(UTC),
+                            **solved_rates(written),
+                        }
+                    )
+                    for run, members, written in p.runs()
+                ]
+                for run in done:
+                    p.store.write_suite_run(run)
+                    log.info("run.finished", run_id=run.run_id, records=len(run.member_record_ids))
+                p.run = done[0]
+                p.control = done[1] if len(done) > 1 else None
+    except BaseException:
+        for p in preps:
+            for run, members, _ in p.runs():
+                invalid = run.model_copy(
+                    update={
+                        "member_record_ids": members,
+                        "state": "invalid",
+                        "ended_at": datetime.now(UTC),
+                    }
+                )
+                p.store.write_suite_run(invalid)
+                log.error("run.invalid", run_id=run.run_id, records=len(members))
         raise
     finally:
         unbind_contextvars("run_id", "case_id", "trial")
         close_run_log()
+    return [p.run for p in preps]
+
+
+def run_suite(
+    cfg: Config,
+    suite: str,
+    arm: str = "baseline",
+    candidate_dimension: str | None = None,
+    trials: int | None = None,
+    case_ids: list[str] | None = None,
+    artifact_digest: str | None = None,
+    commit: str | None = None,
+) -> SuiteRun:
+    """Run every trial of a suite and return the completed SuiteRun.
+
+    A candidate round of a suite that names a `negative_control` suite then runs that suite's
+    candidate arm on the same commit and artifact, at its own trial count. Both are prepared
+    before either starts, so a control that cannot run stops the round before any trial.
+    """
+    prep = prepare_run(
+        cfg, suite, arm, candidate_dimension, trials, case_ids, artifact_digest, commit
+    )
+    control_suite = cfg.suite(suite).negative_control
+    control = None
+    if arm == "candidate" and control_suite:
+        control = prepare_run(
+            cfg, control_suite, arm, candidate_dimension, None, None, artifact_digest, commit
+        )
+        prep.run = prep.run.model_copy(update={"negative_control_run_id": control.run.run_id})
+    (run,) = execute_runs([prep])
+    if control is not None:
+        execute_runs([control])
     return run
 
 
@@ -555,7 +774,3 @@ def verify_run(cfg: Config, run_id: str) -> dict[str, Any]:
         "state": result.state,
         "chain": "ok",
     }
-
-
-def compare_runs(cfg: Config, baseline_run_id: str, candidate_run_id: str) -> Any:
-    raise NotImplementedError("compare is not implemented in this version")

@@ -182,25 +182,72 @@ def run(
 
 @app.command()
 def report(
-    run_id: Annotated[str, typer.Argument(help="The run id.")],
+    run_id: Annotated[str | None, typer.Argument(help="The run id.")] = None,
     summary: Annotated[bool, typer.Option("--summary", help="Totals only.")] = False,
+    compare_id: Annotated[
+        str | None,
+        typer.Option("--compare", help="Report a comparison (<baseline>__<candidate>) instead."),
+    ] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="text, or markdown for a comparison.")
+    ] = "text",
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Each case's pass count with the failure-rate bound it supports."""
-    _execute(as_json, lambda: commands.report(_load(config), run_id, summary))
+    """A run's pass counts with their bounds, or with --compare a comparison's report."""
+
+    def go() -> Outcome:
+        if fmt not in ("text", "markdown"):
+            raise Refusal(f"--format must be text or markdown, not {fmt!r}")
+        if (run_id is None) == (compare_id is None):
+            raise Refusal("give either a RUN_ID or --compare COMPARISON_ID")
+        if compare_id is not None:
+            return commands.report_comparison(_load(config), compare_id, fmt)
+        if fmt == "markdown":
+            raise Refusal("--format markdown needs --compare")
+        return commands.report(_load(config), run_id or "", summary)
+
+    _execute(as_json, go)
 
 
 @app.command()
 def compare(
-    baseline_run_id: Annotated[str, typer.Argument()],
-    candidate_run_id: Annotated[str, typer.Argument()],
-    confirm: Annotated[bool, typer.Option("--confirm")] = False,
+    baseline_run_id: Annotated[
+        str, typer.Argument(help="The baseline run id, or `latest` for the most recent kept one.")
+    ],
+    candidate_run_id: Annotated[str, typer.Argument(help="The candidate run id.")],
+    confirm: Annotated[
+        bool,
+        typer.Option(
+            "--confirm", help="Launch the fresh confirmation run of both arms this verdict needs."
+        ),
+    ] = False,
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Compare two runs case by case (not implemented in this version)."""
-    _execute(as_json, lambda: commands.compare(_load(config), baseline_run_id, candidate_run_id))
+    """Keep or revert: exit 0 keep, 3 hold or waiver pending, 4 revert, 2 refused."""
+    _execute(
+        as_json,
+        lambda: commands.compare(_load(config), baseline_run_id, candidate_run_id, confirm),
+    )
+
+
+@app.command()
+def rounds(config: ConfigOpt = None, as_json: JsonOpt = False) -> None:
+    """Count the useful rounds; the nightly job needs two."""
+    _execute(as_json, lambda: commands.rounds(_load(config)))
+
+
+@app.command("mark-useful")
+def mark_useful(
+    comparison_id: Annotated[str, typer.Argument(help="The round's comparison id.")],
+    by: Annotated[str, typer.Option("--by", help="A human listed in [waivers] authorities.")],
+    reason: Annotated[str, typer.Option("--reason", help="The decision this round informed.")],
+    config: ConfigOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Record that a round informed a decision, so it counts as useful."""
+    _execute(as_json, lambda: commands.mark_useful(_load(config), comparison_id, by, reason))
 
 
 @app.command()

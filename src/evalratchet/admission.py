@@ -149,7 +149,26 @@ def validate(cfg: Config) -> dict[str, Any]:
         for case in cases:
             problems += case_problems(cfg, case)
             problems += [f"case {case.case_id}: {p}" for p in validation_problems(case.record)]
+    problems += anchor_problems(cfg)
     return {"config": str(cfg.path), "suites": counts, "problems": problems, "ok": not problems}
+
+
+def anchor_problems(cfg: Config) -> list[str]:
+    """Every anchor set must load and classify its anchors correctly."""
+    from evalratchet import anchors
+
+    root = cfg.anchors_path
+    if not root.is_dir():
+        return []
+    found: list[str] = []
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        try:
+            check = anchors.check(cfg, folder.name)
+        except ConfigError as exc:
+            found.append(str(exc))
+            continue
+        found += [f"anchor set {folder.name}: {f}" for f in check.failures]
+    return found
 
 
 # Admission ------------------------------------------------------------------------------------

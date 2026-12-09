@@ -21,6 +21,8 @@ from pydantic import (
     model_validator,
 )
 
+from evalratchet.errors import Refusal
+
 SCHEMA_VERSION = 1
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 DETAIL_MAX = 500
@@ -170,6 +172,9 @@ class SuiteRun(Record):
     candidate_dimension: str | None
     case_set_sha256: Sha256
     trial_count: int = Field(ge=1)
+    # The cases the run was launched over, fixed at run start: `compare` refuses a run with no
+    # records for one of them, so a case dropped from both arms is never silently left out.
+    case_ids: list[str] = Field(min_length=1)
     member_record_ids: list[str]
     normalized_key_sha256: str | None
     state: Literal["running", "complete", "kept", "reverted", "invalid"]
@@ -178,6 +183,16 @@ class SuiteRun(Record):
     solved_cases: int = Field(default=0, ge=0)
     cost_per_solved_case_usd: float | None = Field(default=None, ge=0)
     wall_seconds_per_solved_case: float | None = Field(default=None, ge=0)
+    # Why the run exists: a round a consumer started, or a run `compare` launched for a
+    # comparison (its fresh confirmation of both arms, or one clause's ablation).
+    purpose: Literal["round", "confirmation", "ablation"] = "round"
+    comparison_id: str | None = None
+    negative_control_run_id: str | None = None  # the control suite's run for this candidate
+    ablation_clause: str | None = None  # for an ablation run: the clause it leaves out
+    # For a confirmation run: the one `--confirm` launch it came from, shared by both arms, so
+    # arms from two attempts never pair.
+    confirmation_attempt: str | None = None
+    control_of: str | None = None  # for a no-plugin arm (`<run_id>-without`): its with-arm run
 
 
 # RoundRecord ----------------------------------------------------------------------------------
@@ -224,6 +239,9 @@ class GraderResult(Strict):
     type: str
     passed: bool | None
     blocking: bool
+    # The grader's kind, stamped by the engine from the grader itself: false for a model judge,
+    # whether or not a calibration lets it block.
+    deterministic: bool = False
     detail: str = Field(default="", max_length=DETAIL_MAX)
     judge_id: str | None = None
     judge_family: str | None = None
@@ -275,12 +293,33 @@ class RoundRecord(Record):
 # Comparison -----------------------------------------------------------------------------------
 
 
-class CaseCounts(Strict):
-    case_id: str
+class ArmCounts(Strict):
     baseline_passes: int = Field(ge=0)
     baseline_trials: int = Field(ge=0)
     candidate_passes: int = Field(ge=0)
     candidate_trials: int = Field(ge=0)
+
+
+class CaseCounts(ArmCounts):
+    case_id: str
+    # For a regression or improvement: `suspected` from the discovery round, then `confirmed`
+    # or `not-confirmed` by the fresh confirmation run, whose counts are in `confirmation`.
+    status: Literal["suspected", "confirmed", "not-confirmed"] | None = None
+    confirmation: ArmCounts | None = None
+
+
+class NegativeControl(Strict):
+    suite: str
+    comparison_id: str
+    run_ids: list[str]  # [baseline, candidate] of the control suite
+    verdict: str
+
+
+class AblationEntry(Strict):
+    clause_id: str
+    run_id: str | None  # null until the leave-one-out run exists
+    verdict_changed: bool | None  # false: removing the clause changed no case verdict (dead)
+    changed_case_ids: list[str] = Field(default_factory=list)
 
 
 class Comparison(Record):
@@ -312,6 +351,22 @@ class Comparison(Record):
     review_outcome: Literal["upheld", "overturned", "unreviewed"] | None = None
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
+    comparison_id: str | None = None
+    split: Literal["development", "sealed"] | None = None
+    compared_at: datetime | None = None
+    # What stopped a launch this comparison asked for (a refused confirmation run, say); the
+    # verdict stands on what was recorded before it.
+    refusals: list[str] = Field(default_factory=list)
+    # Why each waiver filed for this comparison does not validate.
+    waiver_problems: list[str] = Field(default_factory=list)
+    negative_control: NegativeControl | None = None
+    ablation: list[AblationEntry] | None = None  # null: no ablation applies
+    # A round is useful when it surfaced a confirmed regression or improvement, here or in its
+    # negative control, or a listed human recorded that it informed a decision.
+    useful: bool = False
+    marked_useful_by: str | None = None
+    marked_useful_at: datetime | None = None
+    marked_useful_reason: str | None = None
 
     @model_validator(mode="after")
     def _non_promotable(self) -> Comparison:
@@ -320,14 +375,37 @@ class Comparison(Record):
         return self
 
 
-class PromotionRefused(Exception):
+class ComparisonRefusal(Record):
+    """A comparison `compare` refused: no verdict exists for the pair while this stands."""
+
+    comparison_id: str
+    baseline_run_id: str | None
+    candidate_run_id: str
+    error: str
+    exit_code: int
+    differences: list[str] = Field(default_factory=list)
+    refused_at: datetime
+
+
+class PromotionRefused(Refusal):
     pass
 
 
-def require_promotable(comparison: Comparison) -> None:
-    """Raise PromotionRefused unless the comparison may promote its candidate."""
-    if comparison.verdict in NON_PROMOTABLE_VERDICTS or not comparison.promotable:
-        raise PromotionRefused(f"verdict {comparison.verdict!r} does not allow promotion")
+def require_promotable(*comparisons: Comparison) -> None:
+    """Raise PromotionRefused unless every comparison of one candidate allows promotion.
+
+    Pass all of them: the development split's and the sealed split's. A confirmed regression on
+    either makes its comparison non-promotable, whatever the other one says.
+    """
+    if not comparisons:
+        raise PromotionRefused("no comparison given")
+    for comparison in comparisons:
+        if comparison.verdict in NON_PROMOTABLE_VERDICTS or not comparison.promotable:
+            where = f" on the {comparison.split} split" if comparison.split else ""
+            raise PromotionRefused(
+                f"comparison {comparison.comparison_id or comparison.candidate_run_id}{where}: "
+                f"verdict {comparison.verdict!r} does not allow promotion"
+            )
 
 
 # WaiverRecord, BudgetLedger, JudgeCalibration -------------------------------------------------
@@ -410,6 +488,7 @@ RECORDS: dict[str, type[Record]] = {
     "suite_run": SuiteRun,
     "round_record": RoundRecord,
     "comparison": Comparison,
+    "comparison_refusal": ComparisonRefusal,
     "waiver_record": WaiverRecord,
     "budget_ledger": BudgetLedger,
     "judge_calibration": JudgeCalibration,

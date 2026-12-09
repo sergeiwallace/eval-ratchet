@@ -2,7 +2,8 @@
 
 The process runs inside the trial sandbox (`evalratchet.sandbox`): the clone and the trial `HOME`
 read-write, the system directories, the directories holding its executable and `requires`
-executables and any `ro_paths` read-only, and nothing else of the host's files.
+executables and any `ro_paths` read-only, any `rw_paths` read-write, and nothing else of the
+host's files. The reach check refuses a trial whose `rw_paths` cover a protected path.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ class CommandSettings(BaseModel):
 
     timeout_s: float = Field(default=120, gt=0)
     ro_paths: list[str] = Field(default_factory=list)  # extra read-only mounts for the process
+    rw_paths: list[str] = Field(default_factory=list)  # extra read-write mounts, e.g. a state dir
 
 
 def trial_env(names: tuple[str, ...], home: Path) -> dict[str, str]:
@@ -89,7 +91,7 @@ def run_process(
 
 def jail(settings: CommandSettings, workspace: TrialWorkspace, cwd: Path, names: list[str],
          path: str | None) -> sandbox.Jail:  # fmt: skip
-    """The trial sandbox: the clone and HOME writable, executables and ro_paths read-only."""
+    """The trial sandbox: clone, HOME and rw_paths writable; executables and ro_paths read-only."""
     ro: list[sandbox.Mount] = []
     for name in names:
         found = shutil.which(name, path=path)
@@ -98,10 +100,12 @@ def jail(settings: CommandSettings, workspace: TrialWorkspace, cwd: Path, names:
     for raw in settings.ro_paths:
         extra = home_path(raw)
         ro += sandbox.visible_at(extra, directory=extra.is_dir())
+    rw = [home_path(raw) for raw in settings.rw_paths]
     mounts = (
         sandbox.Mount(workspace.path, workspace.path, writable=True),
         sandbox.Mount(workspace.home, workspace.home, writable=True),
         *dict.fromkeys(ro),
+        *(sandbox.Mount(extra, extra, writable=True) for extra in rw),
     )
     return sandbox.Jail(mounts=mounts, cwd=cwd)
 

@@ -67,6 +67,18 @@ def test_given_records_mounted_into_the_trial_when_a_round_starts_then_it_aborts
 
 
 @needs_bwrap
+def test_given_a_read_write_mount_over_the_cases_when_a_round_starts_then_it_aborts(
+    tmp_path: Path,
+) -> None:
+    cases = tmp_path / "p" / "evals"
+    cfg = project(tmp_path, extra=f'\n[runners.command]\nrw_paths = ["{cases}"]\n')
+    code, data = run(cfg)
+    assert code == 2
+    assert f"writable {cases}" in data["error"]
+    assert no_records(tmp_path)
+
+
+@needs_bwrap
 def test_given_another_sealed_case_mounted_when_a_round_starts_then_it_aborts(
     tmp_path: Path,
 ) -> None:
