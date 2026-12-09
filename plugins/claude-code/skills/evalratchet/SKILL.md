@@ -43,7 +43,19 @@ has no nominal bound; report the label and its reasons.
 ## 4. Verify a run
 
 Call `verify` with the run id (CLI: `evalratchet verify RUN_ID --json`). `chain: ok` means every
-record still matches its hash chain. An error names the first break; treat the run as
+record still matches its hash chain and carries the runner's valid signature. An error names the first break; treat the run as
 untrustworthy and say which record broke.
 
 `compare` is not available in this version and returns a not-implemented error.
+
+## 5. Fix diffs and traces
+
+When you write a harness fix to pass a failing case, `fix_brief` gives the sentence your work is
+held to. Before asking for review, call `check_fix_diff` with the base and head commits: an error
+names each eval asset the diff touched, and such a diff is never shipped. Record a reviewer's
+verdict with `record_fix_verdict`; `fix_gate` says `ship` only when someone who did not write the
+diff, a human or another model family, passed it, and `hold` otherwise. Never record a verdict on
+your own diff.
+
+`read_trace` returns a trial's transcript as allowlisted fields and hashes; spans a secret scanner
+flagged are dropped and only counted.

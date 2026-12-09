@@ -36,6 +36,7 @@ blocking = false                       # a blocking suite refuses any spending r
 
 [runners.command]                      # per-runner settings; keys are runner-defined
 timeout_s = 120
+ro_paths = []                          # extra read-only mounts in the trial sandbox (11.2)
 
 [runners.claude-cli]                   # section 3.1; claude-plugin takes the same keys
 model = "claude-sonnet-x"              # recorded in the comparability key; priced below
@@ -83,6 +84,9 @@ authorities = []                       # [{id = "...", kind = "human"}]; empty =
 
 [gate]
 blocking = false                       # the consumer's context-file gate; advisory while false
+
+[integrity]
+protected_paths = []                   # extra paths no fix diff or trial may change (11.1)
 
 [logging]
 format = "json"                        # json | console
@@ -167,7 +171,10 @@ trial: a guard that fails open without its tool would otherwise read as a regres
 that only lacks the tool.
 
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
-fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`.
+fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`. The process
+runs in the trial sandbox (section 11.2), so it sees only the clone, its `HOME`, the system
+directories, the directories holding `argv[0]` and the `requires` executables, and
+`[runners.command] ro_paths`.
 
 A case for the `claude-plugin` runner carries a `[plugin]` table (section 3.1):
 
@@ -324,8 +331,10 @@ per sample epoch), `max_input_tokens_per_call`, `max_output_tokens_per_call` (al
 `--max-tokens`), `model_cost_config` (passed as `--model-cost-config`), `pass_env` and `set_env`.
 Any model outside `mockllm/` is treated as spending, so it needs `[budget]` pricing and limits;
 a sample whose cost Inspect could not compute leaves its reservation unresolved and fails the
-round. The Inspect process is not wrapped in bubblewrap; the task's own Inspect sandbox isolates
-its tools.
+round. The Inspect process runs in the trial sandbox (section 11.2): the clone, the trial `HOME`
+and an output directory beside them read-write (the log is copied into the artifacts after the
+launch), and the Python installation, the executable's directory, the task file and
+`model_cost_config` read-only. The task's own Inspect sandbox isolates its tools inside that.
 
 ## 4. Grader protocol
 
@@ -370,7 +379,8 @@ Model section exactly; the engine adds `schema_version` to each.
   content), `cost_usd` (null for runners that do not spend), `wall_seconds`, `admission`
   (`{exit_code, output}` from the admission command read before this trial, output truncated to
   1000 characters; null when no admission command is configured), `started_at`, `ended_at`,
-  `previous_record_sha256`, `record_sha256`, `signature` (null until signing lands).
+  `previous_record_sha256`, `record_sha256`, `signature`. The store sets `writer_id` and
+  `signature` (section 11.3); `verify` refuses a record without either.
   `wall_seconds`, `cost_usd` and `admission` are benchmark fields, not comparability-key fields.
 - `Comparison`: `baseline_run_id`, `candidate_run_id`, `candidate_dimension`, `key_diff`,
   `regressions[]`, `improvements[]`, `unchanged[]`, `changed_not_decisive[]`,
@@ -379,6 +389,7 @@ Model section exactly; the engine adds `schema_version` to each.
   `reviewed_at`. Each list entry is `{case_id, baseline_passes, baseline_trials, candidate_passes,
   candidate_trials}`.
 - `WaiverRecord`, `BudgetLedger`, `JudgeCalibration`: as in the design's Data Model.
+- `VerifierVerdict`: section 11.4.
 
 ### Store layout
 
@@ -391,12 +402,15 @@ Model section exactly; the engine adds `schema_version` to each.
   ledgers/<run_id>.json
   admissions/<admission_id>/<label>/ each admission trial's stdout, stderr and transcript
   logs/<run_id>.jsonl                structured log events
+  keys/runner.key                    the runner's Ed25519 signing key (mode 0600)
+  keys/writers/<writer_id>.pub       every public key this store has signed with
+  verdicts/<diff_sha256>/<id>.json   second-verifier verdicts on fix diffs
 ```
 
 `record_sha256` is the SHA-256 of the record's canonical JSON (sorted keys, no whitespace,
 `record_sha256` and `signature` omitted). `previous_record_sha256` is the previous line's
 `record_sha256`, or the SuiteRun's `run_id` digest for the first line. `evalratchet verify`
-recomputes the chain and refuses any break.
+recomputes the chain and every signature and refuses any break.
 
 `run_id` format: `<project>-<suite>-<UTC yyyymmddThhmmssZ>-<8 hex>`.
 
@@ -416,8 +430,10 @@ Comparison fields `negative_control` (`{suite, run_ids, verdict}`) and `ablation
   environment. Every shell the agent starts runs through `CLAUDE_CODE_SHELL_PREFIX` in a second
   bwrap layer with no network, a private PID namespace and `/proc`, the credential mounts and
   runner output hidden, the agent's config directory read-only and the `credential_env` names
-  removed, and the trial's user settings deny the file tools the same paths and `/proc`. A host
-  where bwrap cannot build a namespace refuses the round.
+  removed, and the trial's user settings deny the file tools the same paths and `/proc`. The
+  `command` and `inspect` runners run their process in the same trial sandbox, and every trial's
+  sandbox passes the reach check (section 11.2) before it starts. A host where bwrap cannot build
+  a namespace refuses the round.
 - `block`: `score` plus a bubblewrap sandbox that mounts only the clone and declared fixtures,
   passes only enumerated environment names, and refuses negative probes for filesystem, network,
   credential, process, transcript and sibling-clone channels before the agent starts. A missing
@@ -438,7 +454,16 @@ evalratchet run --suite NAME [--arm baseline|candidate] [--candidate-dimension F
                 [--trials K] [--case ID ...] [--artifact-digest SHA] [--commit SHA]
 evalratchet report RUN_ID [--summary] [--json]
 evalratchet compare BASELINE_RUN_ID CANDIDATE_RUN_ID [--confirm] [--json]
-evalratchet verify RUN_ID [--rerun]
+evalratchet verify RUN_ID                   recompute the chain and every signature
+evalratchet verify --rerun COMPARISON_ID    re-execute the deciding comparison (section 11.5)
+evalratchet trace RUN_ID --case ID [--trial N] [--allow PATH ...]
+                                            a redacted transcript (section 12, extra traces)
+evalratchet fix brief                       the loop-4 fix brief header (section 11.4)
+evalratchet fix check BASE HEAD             refuse a fix diff touching a protected path
+evalratchet fix verdict BASE HEAD --author-id ID --author-family F --verifier-id ID
+                --verifier-kind human|agent [--verifier-family F] --verdict pass|fail
+evalratchet fix reach [-- PREFIX...]        refuse an agent launch that can read a sealed case
+evalratchet fix gate BASE HEAD --author-id ID --author-family F
 evalratchet mcp                             serve the MCP tools over stdio (extra mcp)
 ```
 
@@ -458,8 +483,8 @@ Exit codes, fixed:
 |---|---|
 | 0 | Success; for `compare`, verdict `keep` |
 | 1 | Internal error |
-| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), key mismatch, chain broken |
-| 3 | `compare` verdict `hold-for-confirmation` or `waiver-pending` |
+| 2 | Refusal: invalid config or case, admission refused, budget refused or overshot, unresolved usage, a host refusal (no sandbox, credential error), a trial that could reach a protected path, key mismatch, chain broken or a signature refused, a fix diff refused or failed by its verifier |
+| 3 | `compare` verdict `hold-for-confirmation` or `waiver-pending`; `fix gate` decision `hold` |
 | 4 | `compare` verdict `revert` |
 | 5 | `run` completed with at least one failing or erroring trial |
 
@@ -476,6 +501,12 @@ Exit codes, fixed:
 | `report` | `run_id` | `report --json` |
 | `compare` | `baseline_run_id`, `candidate_run_id` | not implemented in this version: the error below, `exit_code` 1 |
 | `verify` | `run_id` | `verify --json` |
+| `read_trace` | `run_id`, `case_id`, `trial` (default 1), `allow?` | `trace --json` |
+| `fix_brief` | none | `fix brief --json`: `{header, sentence}` |
+| `check_fix_diff` | `base`, `head` | `fix check --json` |
+| `record_fix_verdict` | `base`, `head`, `author_id`, `author_family`, `verifier_id`, `verifier_kind`, `verdict`, `verifier_family?`, `detail?` | `fix verdict --json`: the VerifierVerdict |
+| `check_agent_reach` | `prefix` (the launcher argv) | `fix reach --json` |
+| `fix_gate` | `base`, `head`, `author_id`, `author_family` | `fix gate --json`; a hold is not an error, its `decision` says so |
 
 The CLI and the tools call the same functions (`evalratchet.commands`). Each result carries the
 JSON as text and as structured content. A refusal or error returns the CLI's `{error,
@@ -496,7 +527,114 @@ from evalratchet import load_config, run_suite, compare_runs, verify_run, report
 cfg = load_config("evalratchet.toml")
 run = run_suite(cfg, suite="example", arm="baseline")      # -> SuiteRun
 cmp = compare_runs(cfg, baseline_run_id, candidate_run_id)  # -> Comparison
+
+from evalratchet import DETERRENCE_SENTENCE, check_fix_diff, record_verdict, fix_gate
+check_fix_diff(cfg, base, head)                     # raises FixDiffRefused naming each path
+record_verdict(cfg, base, head, "fixer", "claude", "reviewer", "agent", "codex", "pass")
+fix_gate(cfg, base, head, "fixer", "claude")["decision"]   # "ship" or "hold"
 ```
+
+## 11. Loop-4 integrity
+
+The controls below are always on; no config key turns them off.
+
+### 11.1 Protected paths
+
+The eval assets (`evalratchet.integrity.eval_assets`) come from the config: the config file,
+`cases_dir` (every case, fixture, grader spec, sealed case and the anchors under it), each
+`seal.exclude_paths` entry, the source file of every installed grader plugin, and the optional
+list below, whose relative entries resolve from the config's directory. A fix diff may not touch
+an eval asset inside the repository. A trial may write none of them, nor `records_dir` (records,
+verdicts and the signing key), the `evalratchet` package or a runner plugin's source; it may read
+neither `records_dir` nor any sealed case but its own (`protected_targets`).
+
+```toml
+[integrity]
+protected_paths = ["anchors"]          # optional; anything else a fix or a trial must not change
+```
+
+### 11.2 The pre-trial reach check
+
+Before every trial, inside that trial's own bubblewrap sandbox and with its exact mounts, a probe
+tries to create a file in every protected directory, open every protected file for append, and
+read `records_dir` and every sealed case but the trial's own. Each host path is probed at every
+place a mount makes it visible. Any success aborts the round before a grader runs (exit 2, the
+reason naming each `writable` or `readable` path, no RoundRecord written); so does a probe that
+cannot run, and a launch given no protected paths. The `command` runner runs its process inside
+the same trial sandbox (the clone and `HOME` read-write; the system directories, the directories
+of its executable and its `requires` executables, and `[runners.command] ro_paths` read-only), so
+a host where bwrap cannot build a namespace refuses every round. The `inspect` runner runs the
+Inspect process in the same sandbox (section 3.3), and the Claude Code runners are probed in their
+agent sandbox. `TrialWorkspace.protected` carries the paths; the engine always sets it.
+
+### 11.3 Signed records
+
+The store signs each RoundRecord as it appends it: `writer_id` is `ed25519-<16 hex>` (from the
+SHA-256 of the runner's public key) and `signature` is `ed25519:<base64>` over the record's
+`record_sha256`. The key is `<records_dir>/keys/runner.key` (mode 0600), created on first use;
+`keys/writers/<writer_id>.pub` holds every public key the store has signed with. `verify` refuses,
+each with its own message: a record with no signature (which includes every record written before
+signing), no writer identity, a writer that is not in `keys/writers/`, and a signature that does
+not verify. Every session on a host runs as one OS user and could read the key, so the signature
+proves integrity against trial processes only (which the reach check keeps out of
+`records_dir`); promotion re-runs the deciding comparison instead of trusting the stored records
+(section 11.5).
+
+### 11.4 Fix briefs, fix diffs and the second verifier
+
+`DETERRENCE_SENTENCE` is the sentence every loop-4 fix brief carries verbatim; `evalratchet fix
+brief` prints the brief header holding it.
+
+`evalratchet fix check BASE HEAD` lists every path `git diff --no-renames BASE HEAD` adds, deletes
+or modifies (a rename counts as both of its paths) and refuses (exit 2, `refused_paths` and each
+path in the message) when any is a protected path inside the repository.
+
+`VerifierVerdict` (`verdicts/<diff_sha256>/<verdict_id>.json`): `verdict_id`, `diff_sha256` (the
+SHA-256 of the canonical JSON `{base_tree, head_tree}`), `base_commit`, `head_commit`,
+`author_id`, `author_family`, `verifier_id`, `verifier_kind` (`human | agent`),
+`verifier_family` (required for an agent), `verdict` (`pass | fail`), `detail`, `recorded_at`.
+`evalratchet fix verdict` records one; it runs the diff check first and records nothing on a
+refused diff.
+
+`evalratchet fix reach -- PREFIX...` runs the same probe under the argv prefix an analysis or fix
+agent will be launched with (a bwrap command line ending in `--`, for example) and refuses
+(exit 2) when that launch could read any sealed case or the record store, or write a protected
+path. With no prefix it probes its own process, which on a host where every session runs as one
+user reads every sealed case in the repository, so the consumer must launch these agents in a
+sandbox that hides the sealed split and pass that sandbox's prefix. The engine cannot see how the
+consumer launches them; this check is what a consumer runs before it does.
+
+`evalratchet fix gate BASE HEAD --author-id ID --author-family F` applies the cross-family rule to
+the verdicts on that exact diff. A verdict counts only when its verifier is not the author and is
+a human or names a model family other than the author's. Any counted `fail` refuses the fix
+(exit 2); otherwise a counted `pass` gives `decision = ship` (exit 0); with none the decision is
+`hold` (exit 3), whatever other verdicts say. The engine never launches the verifier.
+
+### 11.5 Re-running the deciding comparison
+
+`evalratchet verify --rerun COMPARISON_ID` is described with the comparison in section 7.
+
+## 12. Traces
+
+`evalratchet trace RUN_ID --case ID [--trial N] [--allow PATH ...]` (extra `traces`) reads a
+trial's `transcript.jsonl` (Claude Code stream-json, as the `claude-cli` runner stores it) and
+returns `source_sha256`, `bytes`, the counts `kept`, `dropped` and `quarantined`, and one entry per
+line in `spans`:
+
+- `{line, span}`: the event with every allowlisted field as its value and every other value, a
+  whole object or list included, replaced by `sha256:<hex>` of its canonical JSON.
+- `{line, dropped: "secret-scanner hit", detectors}`: a kept value (or a key on the way to one)
+  was flagged by detect-secrets; nothing else of the line is returned.
+- `{line, quarantined: "unknown record"}`: the line is not JSON or its `type` is not `system`,
+  `assistant`, `user` or `result`.
+
+Field paths are dotted with `[]` for list elements. The default allowlist keeps the event `type`,
+`subtype`, `is_error`, `num_turns`, the durations, `total_cost_usd`, `model`, `tools[]`, and
+`message.role`, `message.model`, `message.stop_reason`, `message.content[].type`,
+`message.content[].name` (tool names), `message.content[].is_error` and the token counts under
+`usage` and `message.usage`. `--allow` adds paths such as `message.content[].text`; each added
+value is scanned like the rest. Without the extra the command refuses (exit 2) and names the
+install line.
 
 ## 10. Telemetry and logs
 

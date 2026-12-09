@@ -29,3 +29,18 @@
   launch before it starts (additive).
 - A Claude Code plugin in `plugins/claude-code/` with the `evalratchet` skill, the MCP server
   registration and one plugin eval case.
+- Signed records: the store signs every RoundRecord with an Ed25519 key under
+  `<records_dir>/keys/` and sets `writer_id`; `verify` refuses a missing or bad signature, a
+  missing writer identity and an unknown writer. Records written before signing no longer verify
+  (meaning change of `signature`, previously always null). New core dependency `cryptography`.
+- The pre-trial reach check: every trial's sandbox is probed for write access to the protected
+  paths and read access to the record store and other sealed cases, and the round aborts before
+  grading on any hit. The `command` and `inspect` runners now run their process in the bubblewrap
+  trial sandbox, so they need bwrap too (meaning change); `[runners.command] ro_paths` and
+  `[integrity] protected_paths` are new; `TrialWorkspace` gains `protected` (additive).
+- Loop-4 fix controls: `evalratchet fix brief|check|verdict|reach|gate`, the `VerifierVerdict`
+  record under `verdicts/`, `DETERRENCE_SENTENCE`, and the MCP tools `fix_brief`,
+  `check_fix_diff`, `record_fix_verdict`, `check_agent_reach` and `fix_gate`. `fix gate` exits 3
+  on hold (additive).
+- `evalratchet trace` and the MCP tool `read_trace` (extra `traces`, detect-secrets): a
+  transcript as allowlisted fields and hashes, with any span a scanner flags dropped (additive).
