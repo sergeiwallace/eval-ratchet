@@ -11,11 +11,13 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from evalratchet import seal
 from evalratchet.records import RoundRecord
 from evalratchet.runners.command import CommandRunner
 from evalratchet.seal import SealStore
@@ -439,3 +441,30 @@ def test_given_a_restrictive_umask_when_protected_files_are_restored_then_they_k
         os.umask(previous)
 
     assert (record.outcome, record.grader_results[0].passed) == ("pass", True)
+
+
+def test_given_a_locked_directory_swapped_for_a_link_after_its_check_when_restored_then_no_mode_change_lands_outside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = Repo(tmp_path, {"checks/a.sh": "exit 0\n"}, ["checks"], "chmod 500 checks", ["true"])
+    locked = repo.outside / "locked"
+    locked.mkdir(mode=0o500)
+    lstat_at = seal._lstat_at
+    swapped: list[str] = []
+
+    def swap_after_check(name: str, dir_fd: int) -> os.stat_result | None:
+        st = lstat_at(name, dir_fd)
+        locked_dir = st is not None and stat.S_IMODE(st.st_mode) == 0o500
+        if name == "checks" and locked_dir and not swapped:
+            os.rename(name, "checks.moved", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            os.symlink(str(locked), name, dir_fd=dir_fd)
+            swapped.append(name)
+        return st
+
+    monkeypatch.setattr(seal, "_lstat_at", swap_after_check)
+
+    code, data = repo.run()
+
+    assert swapped == ["checks"]
+    assert code == 2, data
+    assert stat.S_IMODE(locked.stat().st_mode) == 0o500

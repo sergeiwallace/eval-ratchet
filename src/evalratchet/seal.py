@@ -477,13 +477,36 @@ def _lstat_at(name: str, dir_fd: int) -> os.stat_result | None:
         return None
 
 
-def _open_dir_at(name: str, dir_fd: int, st: os.stat_result) -> int:
-    """Open an entry lstat showed to be a directory, giving the owner back its read, write and
-    search bits first. No trial process is alive, so nothing swaps the entry between the check
-    and the open, and O_NOFOLLOW refuses a link regardless."""
-    if st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
-        os.chmod(name, stat.S_IMODE(st.st_mode) | stat.S_IRWXU, dir_fd=dir_fd)
-    return os.open(name, _DIR_OPEN, dir_fd=dir_fd)
+def _open_dir_at(name: str, dir_fd: int) -> int:
+    """Open the directory entry `name` with O_NOFOLLOW, verify it with fstat and only then give
+    the owner back its read, write and search bits on that descriptor, so a mode change lands
+    on the inode that was opened and never on whatever a link at the name points to."""
+    try:
+        fd = os.open(name, _DIR_OPEN, dir_fd=dir_fd)
+    except PermissionError:
+        fd = None
+    if fd is not None:
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISDIR(st.st_mode):
+                raise NotADirectoryError(name)
+            if st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.fchmod(fd, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+    # No read bit: an O_PATH descriptor needs none, and its /proc link names the opened inode.
+    path_fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                      dir_fd=dir_fd)  # fmt: skip
+    try:
+        st = os.fstat(path_fd)
+        if not stat.S_ISDIR(st.st_mode):
+            raise NotADirectoryError(name)
+        os.chmod(f"/proc/self/fd/{path_fd}", stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+        return os.open(".", _DIR_OPEN, dir_fd=path_fd)
+    finally:
+        os.close(path_fd)
 
 
 def _remove_at(name: str, dir_fd: int) -> None:
@@ -494,7 +517,7 @@ def _remove_at(name: str, dir_fd: int) -> None:
     if not stat.S_ISDIR(st.st_mode):
         os.unlink(name, dir_fd=dir_fd)
         return
-    fd = _open_dir_at(name, dir_fd, st)
+    fd = _open_dir_at(name, dir_fd)
     try:
         for entry in list(os.scandir(fd)):
             _remove_at(entry.name, fd)
@@ -517,7 +540,7 @@ def _walk_to_parent(root_fd: int, parts: list[str]) -> int:
             if st is None:
                 os.mkdir(name, 0o755, dir_fd=fd)
                 st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            child = _open_dir_at(name, fd, st)
+            child = _open_dir_at(name, fd)
             os.close(fd)
             fd = child
     except BaseException:
@@ -548,7 +571,7 @@ def _clear_absent(root_fd: int, parts: list[str], template: Path) -> list[tuple[
                     return _rewrite_pinned(name, fd, template, prefix)
                 os.mkdir(name, 0o755, dir_fd=fd)
                 st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            child = _open_dir_at(name, fd, st)
+            child = _open_dir_at(name, fd)
             os.close(fd)
             fd = child
         _remove_at(parts[-1], fd)
