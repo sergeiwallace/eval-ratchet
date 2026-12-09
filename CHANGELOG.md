@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fixed: a `command` or `inspect` trial whose `python3` (or other executable named like a Python
+  interpreter) is a shell shim, a script that picks the real interpreter at run time, ended as a
+  bare failure with no reason, because the sandbox mounted only the shim's directory. Before the
+  first trial of a round or an admission, an `argv[0]`, `requires` or inspect `executable` that
+  resolves to such a script now refuses with exit 2, naming the resolved path, its shebang line
+  and the fixes. The shim is never run or followed. With `[runners.command] ro_paths` set, a shim
+  only logs a `sandbox.python_shim` warning, since those mounts can hold what it starts.
+- Fixed: an absolute `argv[0]` outside the system directories was not mounted in a `command`
+  trial, so it could not start. It is now mounted like a bare name found on `PATH`.
+
 ## 0.2.1 (2026-12-09)
 
 Breaking changes, before 1.0:

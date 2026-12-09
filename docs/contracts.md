@@ -235,9 +235,12 @@ that only lacks the tool.
 Every other environment variable is withheld except `PATH`, `LANG` and `HOME`, which is set to a
 fresh temporary directory. Without the table the runner runs `prompt` with `bash -c`. The process
 runs in the trial sandbox (section 11.2), so it sees only the clone, its `HOME`, the system
-directories, the directories holding `argv[0]` and the `requires` executables (and the
-interpreter installations they belong to, section 11.2), `[runners.command] ro_paths` read-only
-and `rw_paths` read-write.
+directories, the directories holding `argv[0]` (a bare name resolved on `PATH`, or an absolute
+path) and the `requires` executables (and the interpreter installations they belong to, section
+11.2), `[runners.command] ro_paths` read-only and `rw_paths` read-write. A case that runs Python
+through a shell (`bash -c "python3 ..."`) lists `python3` in `requires`: only `argv[0]` and
+`requires` are resolved, so that brings the interpreter under the shim check and the
+interpreter-prefix mount of section 11.2.
 
 A case for the `claude-plugin` runner carries a `[plugin]` table (section 3.1):
 
@@ -907,7 +910,21 @@ never mounted whole. A venv also brings the base prefix its `home` names when th
 same test and really is the venv interpreter's base: a `bin/python*` of the venv resolves into
 `home`, or (for `--copies`) `home` holds a regular interpreter of the same `python3.N` name. Every
 other executable and `bin` directory (`~/.local/bin`, for one) is mounted alone, never its
-parent. The `inspect` runner mounts its executables by the same rule. Before a command trial with
+parent. The `inspect` runner mounts its executables by the same rule.
+
+Before the first trial of a round or an admission, the `command` runner resolves `argv[0]` and
+each `requires` name on the run's `PATH`, and the `inspect` runner its `executable`. One whose
+name, or the name of the file it resolves to, is like a Python interpreter (`python`,
+`python3*`, `pypy*`) and whose resolved file starts with `#!` is a shim script that picks its
+interpreter at run time; it refuses the round (exit 2, nothing written) with a reason naming the
+resolved path, its shebang line and the fixes: put a real interpreter first on the run's `PATH`,
+name the interpreter by absolute path, or add its installation prefix to `[runners.command]
+ro_paths`. The engine never runs or follows a shim: what it starts depends on the trial's
+environment and working directory, and an answer read outside the sandbox can differ inside it.
+When `[runners.command] ro_paths` is non-empty a shim only logs a `sandbox.python_shim` warning
+and the round runs, because those mounts can hold what the shim starts. A real interpreter, a
+venv `python` (symlinked or copied) and a launcher symlink to one start with an ELF header, not
+`#!`, and run as before; a script with any other name is not checked. Before a command trial with
 `rw_paths` starts, every multiply-linked file under them is matched by device and inode against
 the files under the protected write paths, and a hard link to a protected file refuses the round
 (at most 100000 files are walked per root; past that the trial is refused as uncheckable). The
