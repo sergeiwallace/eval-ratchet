@@ -967,7 +967,7 @@ def run_suite(
             artifact_digest,
             commit,
             draft=draft,
-        )  # fmt: skip
+        )
     )
 
 

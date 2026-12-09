@@ -2,9 +2,9 @@
 
 A round is a comparison of a candidate round with its baseline. A negative control's nested
 comparison, a plugin delta, an advisory suite's comparison and any comparison naming a draft run
-are not rounds of their own. A round is useful when it surfaced a
-confirmed regression or improvement, or when a human listed in `[waivers] authorities` recorded
-that it informed a decision. The nightly job stays off while fewer than two rounds are useful.
+are not rounds of their own. A round is useful when it surfaced a confirmed regression or
+improvement, or when a human listed in `[waivers] authorities` recorded that it informed a
+decision. The nightly job stays off while fewer than two rounds are useful.
 """
 
 from __future__ import annotations
