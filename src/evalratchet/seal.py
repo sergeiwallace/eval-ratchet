@@ -667,42 +667,35 @@ def pinned_paths(clone: SealedClone, rels: list[str]) -> set[str]:
     return {r for r in rels if any(covers(r, path) for path in found)}
 
 
-def restore_protected(
-    clone: SealedClone, rels: list[str], required: list[str]
-) -> list[tuple[str, str]]:
-    """Make each protected path in the trial's copy hold exactly what the pinned commit holds
-    there, read from the run's sealed template; return (path, sha256) of every file written.
-
-    Run after the trial and every process it started have exited. Whatever the trial left at a
-    protected path or any parent of it (a link, an entry of another type, a hard link, files
-    added under a protected directory) is removed without being followed and written fresh. A
-    path absent at the pinned commit, or under `seal.exclude_paths`, is left absent, reached
-    through real directories too. Each file
-    is read back and its digest checked against the pinned bytes. Raises IntegrityRefused
-    naming the path when the template is gone, a path in `required` is absent at the commit, or
-    a write cannot be done.
-    """
-    if not rels:
-        return []
-    template = clone.template
+def pinned_plan(
+    template: Path | None,
+    commit: str,
+    exclude_paths: tuple[str, ...],
+    rels: list[str],
+    required: list[str],
+) -> tuple[list[tuple[str, str, str]], dict[str, bytes]]:
+    """What the restore of `rels` writes from the sealed template at `commit`: the pinned
+    entries and their checked bytes. Raises IntegrityRefused (exit 2) naming the reason when the
+    template is gone, a path in `required` is absent at the commit, an entry is neither a file
+    nor a link, or a link's chain reaches a path the restore does not write. The engine runs it
+    for every arm's commit before a run's first trial, and again before each restore."""
     try:
         if template is None or not template.is_dir():
-            raise SealRefused(f"the sealed template for {clone.commit[:12]} is gone")
+            raise SealRefused(f"the sealed template for {commit[:12]} is gone")
         check_git_dir(template)
         head = git(template, "rev-parse", "HEAD", env=_local_env()).strip()
-        if head != clone.commit:
-            raise SealRefused(f"the sealed template is at {head[:12]}, not {clone.commit[:12]}")
-        kept = [r for r in rels if not any(covers(x, r) for x in clone.exclude_paths)]
+        if head != commit:
+            raise SealRefused(f"the sealed template is at {head[:12]}, not {commit[:12]}")
+        kept = [r for r in rels if not any(covers(x, r) for x in exclude_paths)]
         entries = [
             e
             for e in (_pinned_entries(template, kept) if kept else [])
-            if not any(covers(x, e[2]) for x in clone.exclude_paths)
+            if not any(covers(x, e[2]) for x in exclude_paths)
         ]
         for rel in required:
             if not any(covers(rel, path) for _, _, path in entries):
                 raise SealRefused(
-                    f"{rel!r} is run by a grader and absent at the pinned commit "
-                    f"{clone.commit[:12]}"
+                    f"{rel!r} is run by a grader and absent at the pinned commit {commit[:12]}"
                 )
         for mode, _, path in entries:
             if mode not in _FILE_MODES and mode != _LINK_MODE:
@@ -720,6 +713,27 @@ def restore_protected(
                 )
     except SealRefused as exc:
         raise IntegrityRefused(f"cannot restore protected paths before grading: {exc}") from exc
+    return entries, blobs
+
+
+def restore_protected(
+    clone: SealedClone, rels: list[str], required: list[str]
+) -> list[tuple[str, str]]:
+    """Make each protected path in the trial's copy hold exactly what the pinned commit holds
+    there, read from the run's sealed template; return (path, sha256) of every file written.
+
+    Run after the trial and every process it started have exited. Whatever the trial left at a
+    protected path or any parent of it (a link, an entry of another type, a hard link, files
+    added under a protected directory) is removed without being followed and written fresh. A
+    path absent at the pinned commit, or under `seal.exclude_paths`, is left absent, reached
+    through real directories too. Each file is read back and its digest checked against the
+    pinned bytes. Raises IntegrityRefused naming the path when `pinned_plan` refuses or a write
+    cannot be done.
+    """
+    if not rels:
+        return []
+    template = clone.template
+    entries, blobs = pinned_plan(template, clone.commit, clone.exclude_paths, rels, required)
     tops = [r for r in rels if not any(o != r and covers(o, r) for o in rels)]
     restored: list[tuple[str, str]] = []
     current = ""

@@ -510,3 +510,37 @@ def test_given_a_pinned_link_chain_that_resolves_to_an_unprotected_file_when_run
     assert code == 2, data
     assert "'checks/run'" in data["error"] and "other/deep/evil" in data["error"]
     assert [repo.store.read_records(r) for r in repo.store.run_ids()] in ([], [[]])
+
+
+def test_given_a_valid_round_and_a_negative_control_with_a_bad_pinned_link_when_run_then_it_is_refused_before_any_grader_runs(
+    tmp_path: Path,
+) -> None:
+    extra = '\n[[suites]]\nname = "ctl"\ntrials = 1\n[integrity]\nprotected_paths = ["checks"]\n'
+    p = Project(
+        tmp_path,
+        extra=extra,
+        cases={("s", "guard"): "check.sh", ("ctl", "unrelated"): "other.sh"},
+        suite_extra='negative_control = "ctl"',
+    )
+    case = p.root / "evals" / "ctl" / "unrelated" / "case.toml"
+    text = case.read_text(encoding="utf-8")
+    case.write_text(text.replace('type = "exit_code"\nspec = { equals = 0 }',
+                    'type = "command"\nspec = { argv = ["sh", "checks/run.sh"] }'))  # fmt: skip
+    (p.root / "checks").mkdir()
+    (p.root / "tools").mkdir()
+    (p.root / "tools" / "real.sh").write_text("exit 0\n", encoding="utf-8")
+    (p.root / "checks" / "run.sh").symlink_to("../tools/real.sh")
+    git(p.root, "add", "-A")
+    git(p.root, "commit", "-qm", "a link the restore cannot cover")
+    bad = git(p.root, "rev-parse", "HEAD")
+    (p.root / "checks" / "run.sh").unlink()
+    (p.root / "checks" / "run.sh").write_text("exit 0\n", encoding="utf-8")
+    git(p.root, "commit", "-qam", "no link at the head")
+
+    code, data = cli_json("run", "--suite", "s", "--arm", "candidate", "--trials", "1",
+                          "--candidate-dimension", "harness_commit", "--commit", bad,
+                          "--config", str(p.cfg))  # fmt: skip
+
+    assert code == 2, data
+    assert "'checks/run.sh' is a symlink at the pinned commit" in data["error"]
+    assert [p.store.read_records(r) for r in p.store.run_ids()] in ([], [[]], [[], []])

@@ -54,6 +54,7 @@ from evalratchet.seal import (
     check_copy,
     covers,
     pinned_paths,
+    pinned_plan,
     resolve_commit,
     restore_protected,
     seal_store,
@@ -174,6 +175,47 @@ def _is_config_repo(cfg: Config, source: str) -> bool:
     return Path(source).resolve() == cfg.repo_root.resolve()
 
 
+def _restore_inputs(
+    cfg: Config, case: LoadedCase, source: str
+) -> tuple[list[str], list[str], dict[int, list[str]]] | None:
+    """(protected paths in the clone, those a `command` grader runs, each command grader's argv
+    paths by index), or None when the case is graded with no restore: a `{ fixture }`
+    workspace, or graders that do not read the clone."""
+    graders = case.record.graders
+    if case.record.workspace.fixture is not None or not any(_reads_clone(g) for g in graders):
+        return None
+    rels = cfg.clone_protected_paths() if _is_config_repo(cfg, source) else []
+    named = {
+        i: _argv_paths(g.spec.get("argv")) for i, g in enumerate(graders) if g.type == "command"
+    }
+    words = sorted({w for ws in named.values() for w in ws})
+    required = [w for w in words if any(covers(r, w) for r in rels)]
+    return rels, required, named
+
+
+def preflight_protected(prep: PreparedRun, seals: SealStore) -> None:
+    """Check the protected tree of every case's pinned commit before the run's first trial, so
+    a refusal (IntegrityRefused, exit 2) comes before any grader of any arm reads a clone."""
+    cfg = prep.cfg
+    seen: set[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = set()
+    for case in prep.cases:
+        if case.record.workspace.fixture is not None:
+            continue
+        source, commit = workspace_source(cfg, case, prep.harness_commit, seals)
+        inputs = _restore_inputs(cfg, case, source)
+        if inputs is None or not inputs[0]:
+            continue
+        rels, required, _ = inputs
+        key = (source, commit, tuple(rels), tuple(required))
+        if key in seen:
+            continue
+        seen.add(key)
+        tmpl = seals.template(
+            source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
+        )
+        pinned_plan(tmpl.path, commit, tmpl.exclude_paths, rels, required)
+
+
 def restore_clone(cfg: Config, case: LoadedCase, source: str, clone: SealedClone) -> Restored:
     """Restore every protected path in a trial's clone of the config's repository from the
     run's sealed template, and name the paths a `command` grader runs that nothing protects.
@@ -181,15 +223,11 @@ def restore_clone(cfg: Config, case: LoadedCase, source: str, clone: SealedClone
     Raises IntegrityRefused (exit 2) when a restore cannot be done, so no grader runs. A
     `{ fixture }` workspace, or a case whose graders do not read the clone, is graded as is.
     """
-    graders = case.record.graders
-    if case.record.workspace.fixture is not None or not any(_reads_clone(g) for g in graders):
+    inputs = _restore_inputs(cfg, case, source)
+    if inputs is None:
         return Restored()
-    rels = cfg.clone_protected_paths() if _is_config_repo(cfg, source) else []
-    named = {
-        i: _argv_paths(g.spec.get("argv")) for i, g in enumerate(graders) if g.type == "command"
-    }
+    rels, required, named = inputs
     words = sorted({w for ws in named.values() for w in ws})
-    required = [w for w in words if any(covers(r, w) for r in rels)]
     paths = [RestoredPath(path=p, sha256=d) for p, d in restore_protected(clone, rels, required)]
     present = pinned_paths(clone, [w for w in words if w not in required])
     unprotected = {i: sorted({w for w in ws if w in present}) for i, ws in named.items()}
@@ -786,6 +824,8 @@ def execute_runs(preps: list[PreparedRun]) -> list[SuiteRun]:
             stores = [spans.enter_context(seal_store()) for _ in preps]
             for p in preps:
                 spans.enter_context(telemetry.run_span(p.run.run_id, p.run.suite, p.run.arm))
+            for p, seals in zip(preps, stores, strict=True):
+                preflight_protected(p, seals)
             for index, (case_id, t) in enumerate(plan):
                 for p, cases, seals in zip(preps, by_id, stores, strict=True):
                     if logging_to != p.run.run_id:
@@ -866,6 +906,11 @@ def prepare_round(
 
 
 def execute_round(prep: PreparedRun, control: PreparedRun | None) -> SuiteRun:
+    """Run a round's suite, then its negative control. The control runs after, so its pinned
+    protected tree is checked before the round's first trial too, in a store of its own."""
+    if control is not None:
+        with seal_store() as seals:
+            preflight_protected(control, seals)
     (run,) = execute_runs([prep])
     if control is not None:
         execute_runs([control])
