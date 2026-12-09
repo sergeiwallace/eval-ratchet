@@ -21,6 +21,18 @@
       "title": "Arm",
       "type": "string"
     },
+    "arms_key": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Arms Key"
+    },
     "candidate_dimension": {
       "anyOf": [
         {
@@ -163,6 +175,18 @@
       ],
       "title": "Purpose",
       "type": "string"
+    },
+    "reduction_of": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reduction Of"
     },
     "run_id": {
       "title": "Run Id",

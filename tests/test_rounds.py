@@ -8,7 +8,7 @@ from pathlib import Path
 
 from evalratchet import load_config, mark_useful, useful_rounds
 from tests.helpers import cli, cli_json
-from tests.runs import compare, compare_project, fixture_run
+from tests.runs import compare, compare_project, fixture_run, pair_key
 
 AUTHORITIES = '\n[waivers]\nauthorities = [{ id = "maintainer", kind = "human" }, { id = "bot", kind = "agent" }]\n'  # fmt: skip
 
@@ -29,7 +29,8 @@ def test_given_rounds_with_and_without_confirmed_changes_when_counted_then_the_n
 
     fixture_run(store, "reg-base", {"a": "ppp"}, suite="t")
     fixture_run(store, "reg-cand", {"a": "fff"}, arm="candidate", suite="t", minute=5)
-    conf = {"purpose": "confirmation", "comparison_id": "reg-base__reg-cand", "suite": "t"}
+    key = pair_key(store, "reg-base", "reg-cand")
+    conf = {"purpose": "confirmation", "arms_key": key, "suite": "t"}
     fixture_run(store, "reg-base-conf", {"a": "p" * 10}, minute=10, **conf)
     fixture_run(store, "reg-cand-conf", {"a": "f" * 10}, arm="candidate", minute=10, **conf)
     assert compare(cfg, "reg-base", "reg-cand")[0] == 4

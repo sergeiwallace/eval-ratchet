@@ -6,6 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from evalratchet.compare import arms_key, load_arm
 from evalratchet.engine import normalized_key, solved_rates
 from evalratchet.records import SuiteRun
 from evalratchet.store import Store
@@ -134,6 +135,11 @@ def compare_project(tmp_path: Path, extra: str = "") -> tuple[Path, Store]:
 
 def compare(cfg: Path, *args: str) -> tuple[int, Any]:
     return cli_json("compare", *args, "--config", str(cfg))
+
+
+def pair_key(store: Store, baseline: str, candidate: str) -> str:
+    """The arms key `compare` gives the two stored runs, for runs written by hand for them."""
+    return arms_key(load_arm(store, baseline, "b"), load_arm(store, candidate, "c"))
 
 
 def script_case(script: str) -> str:

@@ -51,7 +51,9 @@ evalratchet compare <baseline-run-id> <candidate-run-id>
 
 The verdict is `keep`, `hold-for-confirmation` (a reliable case failed at least once; run
 `compare --confirm` to settle it), `revert`, or, when a listed human waived a confirmed
-regression, `keep-with-waiver` (`waiver-pending` while the waiver does not validate). Exit codes
+regression, `keep-with-waiver` (`waiver-pending` while the waiver does not validate). With
+ablation clauses configured, a keep is `keep-provisional` until every clause has a leave-one-out
+result and, when one is dead, until the candidate without it keeps too. Exit codes
 are listed in [docs/contracts.md](docs/contracts.md#7-cli). `evalratchet report --compare
 <baseline>__<candidate> --format markdown` prints a short report for a pull request.
 

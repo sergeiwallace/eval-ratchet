@@ -109,8 +109,12 @@ def test_given_a_hold_for_confirmation_comparison_when_serialized_and_loaded_the
         candidate_run_id="b",
         candidate_dimension="artifact_digest",
         key_diff=["artifact_digest"],
+        arms_key="k",
         verdict="hold-for-confirmation",
         promotable=False,
+        confirmation_plan=None,
+        confirmation_attempts=[],
+        reduction=None,
     )
     data = json.loads(cmp.model_dump_json())
     jsonschema.validate(data, committed_schema("comparison"))
@@ -132,7 +136,11 @@ def test_given_a_keep_comparison_when_checked_then_promotion_is_allowed() -> Non
         candidate_run_id="b",
         candidate_dimension="artifact_digest",
         key_diff=["artifact_digest"],
+        arms_key="k",
         verdict="keep",
         promotable=True,
+        confirmation_plan=None,
+        confirmation_attempts=[],
+        reduction=None,
     )
     require_promotable(cmp)

@@ -19,14 +19,7 @@ from evalratchet.store import Store
 
 
 def _comparisons(store: Store) -> list[Comparison]:
-    found = []
-    for cid in store.comparison_ids():
-        try:
-            path = store.comparison_path(cid)
-            found.append(Comparison.model_validate_json(path.read_text(encoding="utf-8")))
-        except ValueError:
-            continue
-    return found
+    return [store.read_comparison(store.comparison_path(cid)) for cid in store.comparison_ids()]
 
 
 def rounds(store: Store) -> list[Comparison]:
