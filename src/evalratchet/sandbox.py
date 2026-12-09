@@ -162,10 +162,20 @@ def _widenable(prefix: Path, forbid: tuple[Path, ...]) -> bool:
     return not any(p.resolve().is_relative_to(real) for p in (Path.home(), *forbid))
 
 
-def _venv_base(home: Path, forbid: tuple[Path, ...]) -> Path | None:
-    """The base installation a venv's `home` names, when that is a widenable stdlib prefix."""
+def _venv_base(venv: Path, home: Path, forbid: tuple[Path, ...]) -> Path | None:
+    """The base installation a venv's `home` names, when it really is the venv interpreter's base
+    (a `bin/python*` resolves into home, or for `--copies` home holds a regular interpreter of
+    the same name) and a widenable stdlib prefix."""
     base = home.parent
-    return base if _stdlib_prefix(base) and _widenable(base, forbid) else None
+    if not (_stdlib_prefix(base) and _widenable(base, forbid)):
+        return None
+    real_home = home.resolve()
+    pythons = [p for p in (venv / "bin").glob("python*") if p.is_file()]
+    linked = any(p.resolve().is_relative_to(real_home) for p in pythons)
+    copied = any(
+        _regular(p) and p.name.startswith("python3.") and _regular(home / p.name) for p in pythons
+    )
+    return base if linked or copied else None
 
 
 def visible_at(
@@ -191,7 +201,7 @@ def visible_at(
             home = _venv_home(prefix)
             if (home is not None or _stdlib_prefix(prefix)) and _widenable(prefix, forbid):
                 target = prefix
-                base = _venv_base(home, forbid) if home is not None else None
+                base = _venv_base(prefix, home, forbid) if home is not None else None
                 if base is not None and not _system(base):
                     mounts.append(Mount(base.resolve(), base))
         if not _system(target) and target.exists():

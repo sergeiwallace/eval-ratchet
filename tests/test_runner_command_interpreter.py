@@ -8,6 +8,7 @@ so the tests need no network and no interpreter but the one running them.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import sysconfig
@@ -152,7 +153,8 @@ def test_given_a_venv_interpreter_when_a_command_trial_runs_then_it_runs_inside_
         f"home = {prefix / 'bin'}\ninclude-system-site-packages = false\n", encoding="utf-8"
     )
     if copies:
-        shutil.copy2(prefix / "bin" / VERSION, venv / "bin" / "python3")
+        for name in ("python3", VERSION):
+            shutil.copy2(prefix / "bin" / VERSION, venv / "bin" / name)
     else:
         (venv / "bin" / "python3").symlink_to(prefix / "bin" / VERSION)
     code = (
@@ -205,3 +207,21 @@ def test_given_a_prefix_that_holds_the_record_store_when_a_command_trial_runs_th
     result = run_python(tmp_path, root / "bin", hidden(root / "secret"), records=root / "rec")
     assert "could reach protected paths" not in result[0].stdout + result[0].stderr
     assert_passed(*result)
+
+
+@needs_bwrap
+def test_given_a_venv_whose_home_is_not_its_interpreters_base_when_a_command_trial_runs_then_that_home_is_not_mounted(
+    tmp_path: Path, prefix: Path
+) -> None:
+    other = tmp_path / "other"  # a complete installation the venv's interpreter does not come from
+    shutil.copytree(prefix, other, symlinks=True, copy_function=os.link)
+    (other / "secret").write_text("other-installation-secret", encoding="utf-8")
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text(f"home = {other / 'bin'}\n", encoding="utf-8")
+    (venv / "bin" / "python3").symlink_to(prefix / "bin" / VERSION)
+    code = f"print(open({str(other / 'secret')!r}).read())"
+    run_python(tmp_path, venv / "bin", code)
+    (run,) = (tmp_path / "rec" / "runs").iterdir()
+    stdout = (run / "artifacts" / "c1" / "1" / "stdout.txt").read_text(encoding="utf-8")
+    assert "other-installation-secret" not in stdout
