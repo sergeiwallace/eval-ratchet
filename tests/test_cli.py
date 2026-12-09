@@ -154,7 +154,7 @@ def test_given_a_tampered_record_when_verified_then_exit_2(tmp_path: Path) -> No
     assert "payload digest changed" in json.loads(result.stdout)["error"]
 
 
-@pytest.mark.parametrize("command", [["compare", "a", "b"], ["mcp"], ["verify", "x", "--rerun"]])
+@pytest.mark.parametrize("command", [["compare", "a", "b"], ["verify", "x", "--rerun"]])
 def test_given_a_command_not_built_in_this_version_when_called_then_exit_1(
     tmp_path: Path, command: list[str]
 ) -> None:

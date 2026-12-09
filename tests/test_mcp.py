@@ -1,0 +1,127 @@
+"""The MCP server (contract section 8), driven through the SDK's own client."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+
+from evalratchet.store import Store
+from tests.helpers import cli, write_case, write_config
+
+needs_mcp = pytest.mark.skipif(
+    importlib.util.find_spec("mcp") is None, reason="the mcp extra is not installed"
+)
+CASE = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
+TOOLS = {"list_suites", "validate", "run_suite", "report", "compare", "verify"}
+
+
+def project(tmp_path: Path) -> Path:
+    cfg = write_config(tmp_path / "p", tmp_path / "rec")
+    write_case(tmp_path / "p", "a", CASE)
+    return cfg
+
+
+def call(cfg: Path, tool: str, args: dict[str, Any] | None = None) -> Any:
+    from mcp import Client
+
+    from evalratchet.mcp_server import build_server
+
+    async def go() -> Any:
+        async with Client(build_server(cfg)) as client:
+            return await client.call_tool(tool, args or {})
+
+    return anyio.run(go)
+
+
+@needs_mcp
+def test_given_the_packaged_server_when_run_suite_is_called_then_it_returns_the_suite_run_the_store_holds(
+    tmp_path: Path,
+) -> None:
+    cfg = project(tmp_path)
+    result = call(cfg, "run_suite", {"suite": "s", "trials": 2})
+    assert result.is_error is False
+    payload = result.structured_content
+    run_id = payload["run"]["run_id"]
+    written = Store(tmp_path / "rec").read_suite_run(run_id).model_dump(mode="json")
+    assert payload["run"] == json.loads(json.dumps(written, sort_keys=True, default=str))
+    assert payload["totals"] == {"pass": 2, "fail": 0, "error": 0}
+    assert json.loads(result.content[0].text) == payload
+    cli_report = cli("report", run_id, "--config", str(cfg), "--json")
+    assert call(cfg, "report", {"run_id": run_id}).structured_content == json.loads(
+        cli_report.stdout
+    )
+    assert call(cfg, "verify", {"run_id": run_id}).structured_content["chain"] == "ok"
+
+
+@needs_mcp
+def test_given_the_server_when_tools_are_listed_then_they_are_the_contract_tools(
+    tmp_path: Path,
+) -> None:
+    from mcp import Client
+
+    from evalratchet.mcp_server import build_server
+
+    async def go() -> Any:
+        async with Client(build_server(project(tmp_path))) as client:
+            return await client.list_tools()
+
+    tools = {t.name: t for t in anyio.run(go).tools}
+    assert set(tools) == TOOLS
+    assert "Not implemented in this version" in tools["compare"].description
+
+
+@needs_mcp
+def test_given_an_unknown_suite_when_run_suite_is_called_then_it_returns_the_cli_refusal_as_an_error(
+    tmp_path: Path,
+) -> None:
+    cfg = project(tmp_path)
+    result = call(cfg, "run_suite", {"suite": "nope"})
+    via_cli = cli("run", "--suite", "nope", "--config", str(cfg), "--json")
+    assert result.is_error is True
+    assert result.structured_content == json.loads(via_cli.stdout)
+    assert result.structured_content["exit_code"] == 2 == via_cli.exit_code
+
+
+@needs_mcp
+def test_given_compare_when_called_then_it_refuses_as_not_implemented(tmp_path: Path) -> None:
+    result = call(project(tmp_path), "compare", {"baseline_run_id": "a", "candidate_run_id": "b"})
+    assert result.is_error is True
+    assert result.structured_content["exit_code"] == 1
+    assert "not implemented in this version" in result.structured_content["error"]
+
+
+@needs_mcp
+def test_given_the_cli_entry_point_when_a_client_connects_over_stdio_then_it_lists_the_suites(
+    tmp_path: Path,
+) -> None:
+    from mcp import Client, StdioServerParameters
+
+    cfg = project(tmp_path)
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "evalratchet.cli", "mcp", "--config", str(cfg)]
+    )
+
+    async def go() -> Any:
+        async with Client(params) as client:
+            return await client.call_tool("list_suites", {})
+
+    result = anyio.run(go)
+    assert result.is_error is False
+    assert [s["name"] for s in result.structured_content["suites"]] == ["s"]
+
+
+def test_given_no_mcp_extra_when_mcp_is_started_then_it_exits_2_naming_the_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    monkeypatch.setitem(sys.modules, "mcp.server", None)
+    monkeypatch.delitem(sys.modules, "evalratchet.mcp_server", raising=False)
+    result = cli("mcp", "--config", str(project(tmp_path)))
+    assert result.exit_code == 2
+    assert "uv tool install 'evalratchet[mcp]'" in result.stderr

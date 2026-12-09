@@ -1,0 +1,134 @@
+"""The commands behind the CLI and the MCP tools: one implementation, two front ends.
+
+Each command takes a loaded config and returns `(payload, text, exit_code)`: the payload is what
+`--json` prints and what the MCP tool returns, the text what the CLI prints without `--json`.
+`invoke` turns an exception into the contract's `{error, exit_code}` payload, so both front ends
+report a refusal the same way.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from evalratchet import logging as elog
+from evalratchet import telemetry
+from evalratchet.config import Config, load_config
+from evalratchet.errors import EvalratchetError
+
+EXIT_OK, EXIT_INTERNAL, EXIT_REFUSAL, EXIT_FAILING = 0, 1, 2, 5
+NOT_IMPLEMENTED = "not implemented in this version"
+
+Outcome = tuple[Any, str, int]
+
+
+def load(config: Path | None) -> Config:
+    """Read the config at call time and apply its logging and telemetry sections."""
+    cfg = load_config(config)
+    elog.configure(cfg.logging.format, cfg.logging.level)
+    telemetry.configure(cfg.telemetry.enabled, cfg.telemetry.otlp_endpoint, elog.get_logger())
+    return cfg
+
+
+def invoke(fn: Callable[[], Outcome]) -> tuple[Outcome, bool]:
+    """Run a command; return its outcome and whether it failed with an error payload."""
+    try:
+        return fn(), False
+    except EvalratchetError as exc:
+        return _error(str(exc), exc.exit_code), True
+    except NotImplementedError as exc:
+        return _error(str(exc) or NOT_IMPLEMENTED, EXIT_INTERNAL), True
+    except Exception as exc:  # contract: anything unexpected is exit 1
+        return _error(f"internal error: {type(exc).__name__}: {exc}", EXIT_INTERNAL), True
+
+
+def _error(message: str, code: int) -> Outcome:
+    return {"error": message, "exit_code": code}, message, code
+
+
+def list_suites(cfg: Config) -> Outcome:
+    suites = [s.model_dump(mode="json") for s in cfg.suites]
+    text = "\n".join(f"{s['name']}  kind={s['kind']} runner={s['runner']}" for s in suites)
+    return {"suites": suites}, text, EXIT_OK
+
+
+def validate(cfg: Config) -> Outcome:
+    from evalratchet.admission import validate as run_validate
+
+    result = run_validate(cfg)
+    if not result["ok"]:
+        return result, "", EXIT_REFUSAL
+    counts = ", ".join(f"{s}: {n} case(s)" for s, n in result["suites"].items())
+    return result, f"ok ({counts})", EXIT_OK
+
+
+def run(
+    cfg: Config,
+    suite: str,
+    arm: str = "baseline",
+    candidate_dimension: str | None = None,
+    trials: int | None = None,
+    case_ids: list[str] | None = None,
+    artifact_digest: str | None = None,
+    commit: str | None = None,
+) -> Outcome:
+    """Run a suite. The payload is the SuiteRun as written to the store, plus outcome totals."""
+    from evalratchet.engine import run_suite
+    from evalratchet.store import Store
+
+    result = run_suite(
+        cfg,
+        suite,
+        arm=arm,
+        candidate_dimension=candidate_dimension,
+        trials=trials,
+        case_ids=case_ids or None,
+        artifact_digest=artifact_digest,
+        commit=commit,
+    )
+    records = Store(cfg.records_path).read_records(result.run_id)
+    totals = {o: sum(1 for r in records if r.outcome == o) for o in ("pass", "fail", "error")}
+    code = EXIT_OK if totals["fail"] == totals["error"] == 0 else EXIT_FAILING
+    return {"run": result.model_dump(mode="json"), "totals": totals}, result.run_id, code
+
+
+def report_text(data: dict[str, Any], summary: bool) -> str:
+    totals = data["totals"]
+    head = (
+        f"{data['run']['run_id']}  suite={data['run']['suite']}  arm={data['run']['arm']}  "
+        f"pass={totals['pass']} fail={totals['fail']} error={totals['error']}"
+    )
+    if summary:
+        return head
+    lines = [head]
+    for entry in data["cases"]:
+        if entry["label"] == "independent":
+            bound = (
+                f"failure rate <= {entry['failure_rate_upper_bound']:.3f} "
+                f"at {entry['confidence']:.0%} (one-sided)"
+            )
+        else:
+            bound = "correlated, no nominal bound: " + ", ".join(entry["correlation"])
+        lines.append(f"  {entry['case_id']}: {entry['passes']}/{entry['trials']} passed; {bound}")
+    return "\n".join(lines)
+
+
+def report(cfg: Config, run_id: str, summary: bool = False) -> Outcome:
+    from evalratchet.engine import report as build_report
+
+    data = build_report(cfg, run_id)
+    return data, report_text(data, summary), EXIT_OK
+
+
+def compare(cfg: Config, baseline_run_id: str, candidate_run_id: str) -> Outcome:
+    raise NotImplementedError(f"compare is {NOT_IMPLEMENTED}")
+
+
+def verify(cfg: Config, run_id: str, rerun: bool = False) -> Outcome:
+    from evalratchet.engine import verify_run
+
+    if rerun:
+        raise NotImplementedError(f"verify --rerun is {NOT_IMPLEMENTED}")
+    data = verify_run(cfg, run_id)
+    return data, f"{run_id}: chain ok ({data['records']} records)", EXIT_OK
