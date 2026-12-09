@@ -95,6 +95,10 @@ class Compare(Section):
     confidence: float = Field(default=0.95, gt=0, lt=1)
 
 
+class Anchors(Section):
+    dir: str = ""  # empty = <cases_dir>/.anchors, which seal.exclude_paths' "evals" covers
+
+
 class Judges(Section):
     policy_ref: str = ""
 
@@ -131,6 +135,7 @@ class Config(Section):
     admission: Admission = Field(default_factory=Admission)
     budget: Budget = Field(default_factory=Budget)
     compare: Compare = Field(default_factory=Compare)
+    anchors: Anchors = Field(default_factory=Anchors)
     judges: Judges = Field(default_factory=Judges)
     waivers: Waivers = Field(default_factory=Waivers)
     gate: Gate = Field(default_factory=Gate)
@@ -157,6 +162,12 @@ class Config(Section):
     @property
     def cases_path(self) -> Path:
         return (self.root / home_path(self.project.cases_dir)).resolve()
+
+    @property
+    def anchors_path(self) -> Path:
+        if not self.anchors.dir:
+            return self.cases_path / ".anchors"
+        return (self.root / home_path(self.anchors.dir)).resolve()
 
     @property
     def records_path(self) -> Path:

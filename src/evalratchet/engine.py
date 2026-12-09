@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from evalratchet import plugins, telemetry
+from evalratchet import anchors, plugins, telemetry
 from evalratchet.budget import UNRESOLVED, Ledger, require_limits, trial_reservation_usd
 from evalratchet.cases import CANDIDATE_COMMIT, SELF_REPO, LoadedCase, case_set_sha256, load_suite
 from evalratchet.config import Config
@@ -301,6 +301,7 @@ def comparability_key(
     harness_commit: str | None,
     artifact_digest: str | None,
     seal_tier: str,
+    anchor_set_version: str | None = None,
 ) -> dict[str, Any]:
     return {
         "agent_model": identity.agent_model,
@@ -315,7 +316,7 @@ def comparability_key(
         },
         "judge_id": None,
         "case_set_sha256": case_set,
-        "anchor_set_version": None,
+        "anchor_set_version": anchor_set_version,
         "seal_tier": seal_tier,
     }
 
@@ -435,6 +436,12 @@ def prepare_run(
         raise Refusal("--trials must be at least 1")
     harness_commit = resolve_harness_commit(cfg, commit)
     case_set = case_set_sha256(every_case)
+    checks = anchors.check_all(cfg, {g.type for c in cases for g in c.record.graders})
+    for check in checks.values():
+        if not check.passed:
+            get_logger().warning(
+                "anchors.failed", grader=check.grader_type, failures=list(check.failures)
+            )
     keys = {
         c.case_id: comparability_key(
             identities[c.runner],
@@ -444,6 +451,7 @@ def prepare_run(
             harness_commit,
             artifact_digest,
             cfg.seal.tier,
+            anchors.version([checks[g.type] for g in c.record.graders]),
         )  # fmt: skip
         for c in cases
     }

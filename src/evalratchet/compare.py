@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from evalratchet import waivers
+from evalratchet import anchors, waivers
 from evalratchet.bounds import failure_rate_lower_bound, failure_rate_upper_bound
 from evalratchet.config import Config
 from evalratchet.engine import execute_runs, key_differences, normalized_key, prepare_run
@@ -127,6 +127,16 @@ def differences(base: Arm, cand: Arm) -> tuple[list[str], list[str]]:
         problems.append(f"case(s) only in the baseline: {', '.join(only_base)}")
     if only_cand:
         problems.append(f"case(s) only in the candidate: {', '.join(only_cand)}")
+    for arm, role in ((base, "baseline"), (cand, "candidate")):
+        broken: dict[str, list[str]] = defaultdict(list)
+        for case_id, key in sorted(arm.keys.items()):
+            for grader_type in anchors.not_comparable(key.get("anchor_set_version")):
+                broken[grader_type].append(case_id)
+        for grader_type, cases in sorted(broken.items()):
+            problems.append(
+                f"{role} run {arm.run.run_id} is not comparable: grader {grader_type!r} failed "
+                f"its anchor set (case(s) {', '.join(cases)})"
+            )
     differing: set[str] = set()
     outside: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for case_id in sorted(set(base.keys) & set(cand.keys)):
