@@ -1,0 +1,145 @@
+"""The runner-owned record store and its hash chain (contract section 5, Store layout)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from evalratchet.errors import ChainBroken, Refusal
+from evalratchet.records import RoundRecord, SuiteRun, canonical_json, record_digest, sha256_text
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def new_run_id(project: str, suite: str, now: datetime | None = None) -> str:
+    stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+    return f"{project}-{suite}-{stamp}-{secrets.token_hex(4)}"
+
+
+def genesis_digest(run_id: str) -> str:
+    """The previous_record_sha256 of a run's first record."""
+    return sha256_text(run_id)
+
+
+def _safe(value: str, what: str) -> str:
+    if not _SAFE_ID.match(value):
+        raise Refusal(f"{what} {value!r} is not a safe identifier")
+    return value
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    run_id: str
+    records: int
+    state: str
+
+
+class Store:
+    def __init__(self, records_dir: Path) -> None:
+        self.root = records_dir
+
+    def run_dir(self, run_id: str) -> Path:
+        return self.root / "runs" / _safe(run_id, "run id")
+
+    def suite_run_path(self, run_id: str) -> Path:
+        return self.run_dir(run_id) / "suite_run.json"
+
+    def records_path(self, run_id: str) -> Path:
+        return self.run_dir(run_id) / "records.jsonl"
+
+    def artifacts_dir(self, run_id: str, case_id: str, trial: int) -> Path:
+        path = self.run_dir(run_id) / "artifacts" / _safe(case_id, "case id") / str(trial)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def log_path(self, run_id: str) -> Path:
+        return self.root / "logs" / f"{_safe(run_id, 'run id')}.jsonl"
+
+    def write_suite_run(self, run: SuiteRun) -> Path:
+        path = self.suite_run_path(run.run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(run.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return path
+
+    def read_suite_run(self, run_id: str) -> SuiteRun:
+        path = self.suite_run_path(run_id)
+        if not path.is_file():
+            raise Refusal(f"no run {run_id!r} in {self.root}")
+        try:
+            return SuiteRun.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValidationError as exc:
+            raise ChainBroken(f"suite_run.json of {run_id} does not load: {exc}") from exc
+
+    def _last_digest(self, run_id: str) -> str:
+        path = self.records_path(run_id)
+        if not path.is_file() or path.stat().st_size == 0:
+            return genesis_digest(run_id)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[-1])["record_sha256"]
+
+    def append_record(self, run_id: str, fields: dict[str, Any]) -> RoundRecord:
+        """Chain, validate and append one RoundRecord built from fields (no digests in fields)."""
+        draft = {**fields, "run_id": run_id, "previous_record_sha256": self._last_digest(run_id)}
+        draft["record_sha256"] = "0" * 64
+        draft["signature"] = None
+        payload = RoundRecord.model_validate(draft).model_dump(mode="json")
+        payload["record_sha256"] = record_digest(payload)
+        record = RoundRecord.model_validate(payload)
+        path = self.records_path(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(canonical_json(payload) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        return record
+
+    def read_records(self, run_id: str) -> list[RoundRecord]:
+        path = self.records_path(run_id)
+        if not path.is_file():
+            return []
+        return [
+            RoundRecord.model_validate_json(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def verify(self, run_id: str) -> VerifyResult:
+        """Recompute the chain; raise ChainBroken on any missing link or changed payload."""
+        run = self.read_suite_run(run_id)
+        path = self.records_path(run_id)
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        expected_prev = genesis_digest(run_id)
+        seen: list[str] = []
+        for lineno, line in enumerate(lines, start=1):
+            try:
+                payload = json.loads(line)
+                record = RoundRecord.model_validate(payload)
+            except (json.JSONDecodeError, ValidationError) as exc:
+                raise ChainBroken(f"{run_id}: line {lineno} is not a valid RoundRecord") from exc
+            if record.run_id != run_id:
+                raise ChainBroken(f"{run_id}: line {lineno} belongs to run {record.run_id}")
+            if record.previous_record_sha256 != expected_prev:
+                raise ChainBroken(f"{run_id}: line {lineno} breaks the chain (link missing)")
+            if record_digest(payload) != record.record_sha256:
+                raise ChainBroken(f"{run_id}: line {lineno} payload digest changed")
+            if record.record_id in seen:
+                raise ChainBroken(f"{run_id}: record {record.record_id} appears twice")
+            seen.append(record.record_id)
+            expected_prev = record.record_sha256
+        if run.state != "running" and seen != run.member_record_ids:
+            missing = [r for r in run.member_record_ids if r not in seen]
+            extra = [r for r in seen if r not in run.member_record_ids]
+            raise ChainBroken(
+                f"{run_id}: membership differs from the chain (missing {missing}, unlisted {extra})"
+            )
+        return VerifyResult(run_id=run_id, records=len(seen), state=run.state)
