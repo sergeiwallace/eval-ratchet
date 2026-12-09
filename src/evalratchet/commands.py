@@ -41,6 +41,8 @@ def invoke(fn: Callable[[], Outcome]) -> tuple[Outcome, bool]:
         return _error(str(exc) or NOT_IMPLEMENTED, EXIT_INTERNAL), True
     except Exception as exc:  # contract: anything unexpected is exit 1
         return _error(f"internal error: {type(exc).__name__}: {exc}", EXIT_INTERNAL), True
+    finally:
+        telemetry.flush()
 
 
 def _error(message: str, code: int) -> Outcome:
