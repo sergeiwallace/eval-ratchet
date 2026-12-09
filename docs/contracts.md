@@ -384,8 +384,8 @@ Model section exactly; the engine adds `schema_version` to each.
   `normalized_key_sha256`, `state` (`running | complete | kept | reverted | invalid`),
   `started_at`, `ended_at`, `solved_cases` (cases whose every trial passed),
   `cost_per_solved_case_usd` and `wall_seconds_per_solved_case` (both null when `solved_cases` is
-  0 or a cost is unknown), `purpose` (`round | confirmation | ablation`), `comparison_id` (the
-  comparison a confirmation or ablation run serves, or the one that kept or reverted a round),
+  0 or a cost is unknown), `purpose` (`round | confirmation | ablation | rerun`), `comparison_id`
+  (the comparison a confirmation, ablation or re-run serves, or the one that kept or reverted a round),
   `negative_control_run_id` (the control suite's run beside a candidate round), `ablation_clause`,
   `confirmation_attempt` (shared by both arms of one `--confirm` launch; only a pair from one
   attempt confirms) and `control_of` (on a no-plugin arm: the `with` run it was launched beside).
@@ -610,7 +610,7 @@ Exit codes, fixed:
 | `report` | `run_id` | `report --json` |
 | `compare` | `baseline_run_id` (a run id or `latest`), `candidate_run_id`, `confirm` (default false) | `compare --json`: the Comparison; a refusal is an error naming each difference |
 | `rounds` | none | `rounds --json`: `{rounds, useful, useful_comparison_ids, required, nightly_allowed}` |
-| `verify` | `run_id` | `verify --json` |
+| `verify` | `run_id`, `rerun?` (then `run_id` is a comparison id) | `verify [--rerun] --json` |
 | `read_trace` | `run_id`, `case_id`, `trial` (default 1), `allow?` | `trace --json` |
 | `fix_brief` | none | `fix brief --json`: `{header, sentence}` |
 | `check_fix_diff` | `base`, `head` | `fix check --json` |
@@ -641,6 +641,7 @@ cmp = compare_runs(cfg, "latest", candidate_run_id, confirm=True)  # -> Comparis
 require_promotable(cmp)                  # raises PromotionRefused (exit 2) unless promotable
 useful_rounds(cfg)                       # -> the `rounds --json` payload
 mark_useful(cfg, comparison_id, by="maintainer", reason="kept the new clause")  # -> Comparison
+rerun_comparison(cfg, comparison_id)["verdict"]  # both arms run again from pinned commits
 
 from evalratchet import DETERRENCE_SENTENCE, check_fix_diff, record_verdict, fix_gate
 check_fix_diff(cfg, base, head)                     # raises FixDiffRefused naming each path
@@ -749,7 +750,20 @@ a human or names a model family other than the author's. Any counted `fail` refu
 
 ### 11.5 Re-running the deciding comparison
 
-`evalratchet verify --rerun COMPARISON_ID` is described with the comparison in section 7.
+`evalratchet verify --rerun COMPARISON_ID` runs both arms of a stored comparison again and
+decides from the fresh runs alone. Each arm runs over every case it ran before, at its recorded
+trial count, from its recorded `harness_commit` and `artifact_digest`, as a run with `purpose =
+rerun` and the comparison's id; such a run is never selected as a baseline. A case whose
+comparability key the current config would not reproduce (its case set included) refuses the
+re-run before any trial starts (exit 2). A refused comparison, or one that measures a plugin, has
+nothing to re-run and is refused too. The stored comparison is not changed.
+
+The result is `comparison_id`, `stored_verdict`, `verdict`, `promotable`, `agrees` (whether the
+two verdicts match), `rerun_run_ids` and the four case lists of the fresh pair. Waivers filed on
+the comparison still apply. A suspected regression gives `hold-for-confirmation`, which this
+command does not confirm. The exit code follows `verdict` as for `compare`. Promotion acts only on
+a re-run whose verdict is `keep` or a promotable `keep-with-waiver`, so a record a writer could
+have forged never decides a promotion on its own.
 
 ## 12. Traces
 

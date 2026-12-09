@@ -252,12 +252,17 @@ def mark_useful(
 
 @app.command()
 def verify(
-    run_id: Annotated[str, typer.Argument(help="The run id.")],
-    rerun: Annotated[bool, typer.Option("--rerun", help="Re-execute from pinned commits.")] = False,
+    run_id: Annotated[str, typer.Argument(help="The run id, or with --rerun a comparison id.")],
+    rerun: Annotated[
+        bool, typer.Option("--rerun", help="Re-execute the comparison from its pinned commits.")
+    ] = False,
     config: ConfigOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Recompute a run's hash chain; exit 2 on any break."""
+    """Recompute a run's hash chain and signatures; exit 2 on any break.
+
+    With --rerun, run both arms of the comparison again; the exit code follows the new verdict.
+    """
     _execute(as_json, lambda: commands.verify(_load(config), run_id, rerun))
 
 

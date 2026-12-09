@@ -193,10 +193,15 @@ def mark_useful(cfg: Config, comparison_id: str, by: str, reason: str) -> Outcom
 
 
 def verify(cfg: Config, run_id: str, rerun: bool = False) -> Outcome:
+    """Recompute a run's chain, or with `rerun` re-execute the comparison `run_id` names."""
     from evalratchet.engine import verify_run
 
     if rerun:
-        raise NotImplementedError(f"verify --rerun is {NOT_IMPLEMENTED}")
+        from evalratchet.compare import VERDICT_EXIT, rerun_comparison
+
+        data = rerun_comparison(cfg, run_id)
+        text = compare_text(data) + f"\n  stored verdict: {data['stored_verdict']}"
+        return data, text, VERDICT_EXIT[data["verdict"]]
     data = verify_run(cfg, run_id)
     return data, f"{run_id}: chain ok ({data['records']} records)", EXIT_OK
 

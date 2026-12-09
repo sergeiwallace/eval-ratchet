@@ -110,9 +110,15 @@ def build_server(config: Path | None = None) -> MCPServer:
     def rounds() -> CallToolResult:
         return _result(lambda: commands.rounds(load()))
 
-    @server.tool(description="Recompute a run's hash chain; an error names the first break.")
-    def verify(run_id: str) -> CallToolResult:
-        return _result(lambda: commands.verify(load(), run_id))
+    @server.tool(
+        description=(
+            "Recompute a run's hash chain and signatures; an error names the first break. With "
+            "rerun, run_id is a comparison id whose two arms run again from their pinned "
+            "commits, which spends budget like any round."
+        )
+    )
+    def verify(run_id: str, rerun: bool = False) -> CallToolResult:
+        return _result(lambda: commands.verify(load(), run_id, rerun))
 
     @server.tool(
         description=(

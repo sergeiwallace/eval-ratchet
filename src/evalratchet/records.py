@@ -183,9 +183,10 @@ class SuiteRun(Record):
     solved_cases: int = Field(default=0, ge=0)
     cost_per_solved_case_usd: float | None = Field(default=None, ge=0)
     wall_seconds_per_solved_case: float | None = Field(default=None, ge=0)
-    # Why the run exists: a round a consumer started, or a run `compare` launched for a
-    # comparison (its fresh confirmation of both arms, or one clause's ablation).
-    purpose: Literal["round", "confirmation", "ablation"] = "round"
+    # Why the run exists: a round a consumer started, a run `compare` launched for a
+    # comparison (its fresh confirmation of both arms, or one clause's ablation), or an arm
+    # `verify --rerun` re-executed from its pinned commit.
+    purpose: Literal["round", "confirmation", "ablation", "rerun"] = "round"
     comparison_id: str | None = None
     negative_control_run_id: str | None = None  # the control suite's run for this candidate
     ablation_clause: str | None = None  # for an ablation run: the clause it leaves out

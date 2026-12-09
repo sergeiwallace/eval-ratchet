@@ -141,16 +141,6 @@ def test_given_a_tampered_record_when_verified_then_exit_2(tmp_path: Path) -> No
     assert "payload digest changed" in json.loads(result.stdout)["error"]
 
 
-@pytest.mark.parametrize("command", [["verify", "x", "--rerun"]])
-def test_given_a_command_not_built_in_this_version_when_called_then_exit_1(
-    tmp_path: Path, command: list[str]
-) -> None:
-    cfg = project(tmp_path, ("a", PASSING))
-    result = cli(*command, "--config", str(cfg))
-    assert result.exit_code == 1
-    assert "not implemented in this version" in result.stderr
-
-
 def test_given_a_run_when_it_completes_then_each_trial_leaves_one_log_event_with_bound_ids(
     tmp_path: Path,
 ) -> None:

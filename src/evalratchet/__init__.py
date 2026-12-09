@@ -21,6 +21,7 @@ _API = {
     "report": "evalratchet.engine",
     "verify_run": "evalratchet.engine",
     "compare_runs": "evalratchet.compare",
+    "rerun_comparison": "evalratchet.compare",
     "require_promotable": "evalratchet.records",
     "useful_rounds": "evalratchet.rounds",
     "mark_useful": "evalratchet.rounds",

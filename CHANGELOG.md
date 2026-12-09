@@ -55,5 +55,8 @@
   record under `verdicts/`, `DETERRENCE_SENTENCE`, and the MCP tools `fix_brief`,
   `check_fix_diff`, `record_fix_verdict`, `check_agent_reach` and `fix_gate`. `fix gate` exits 3
   on hold (additive).
+- `evalratchet verify --rerun COMPARISON_ID` (`rerun_comparison`, the MCP `verify` tool's
+  `rerun`): both arms of a stored comparison run again from their pinned commits and decide
+  afresh; SuiteRun `purpose` gains `rerun` (additive).
 - `evalratchet trace` and the MCP tool `read_trace` (extra `traces`, detect-secrets): a
   transcript as allowlisted fields and hashes, with any span a scanner flags dropped (additive).
