@@ -24,7 +24,9 @@ uv tool install git+https://github.com/sergeiwallace/evalratchet
 uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet"
 ```
 
-To pin a release, install its tag; each tag also has a GitHub Release with the wheel and sdist:
+To pin a release, install its tag; each tag also has a GitHub Release with the wheel and sdist.
+A git tag is installable as soon as it is pushed, but its GitHub Release is created only after the
+tag's gate passes, so pin a tag only once its Release exists:
 
 ```bash
 uv tool install "evalratchet[mcp,otel] @ git+https://github.com/sergeiwallace/evalratchet@v0.2.0"
