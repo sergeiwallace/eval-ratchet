@@ -133,6 +133,20 @@ def report(cfg: Config, run_id: str, summary: bool = False) -> Outcome:
     return data, report_text(data, summary), EXIT_OK
 
 
+def report_comparison(cfg: Config, comparison_id: str, fmt: str = "text") -> Outcome:
+    """A comparison's standing record; `markdown` is the advisory report for a pull request."""
+    from evalratchet.report import payload
+    from evalratchet.store import Store
+
+    data = payload(Store(cfg.records_path), comparison_id)
+    if fmt == "markdown":
+        return data, data["markdown"].rstrip("\n"), EXIT_OK
+    if "comparison" in data:
+        return data, compare_text(data["comparison"]), EXIT_OK
+    refusal = data["refusal"]
+    return data, f"{comparison_id}: refused (exit {refusal['exit_code']})", EXIT_OK
+
+
 def compare_text(data: dict[str, Any]) -> str:
     lines = [f"{data['comparison_id']}: {data['verdict']} (promotable={data['promotable']})"]
     for name in ("regressions", "improvements", "changed_not_decisive"):

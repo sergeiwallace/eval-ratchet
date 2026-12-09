@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from evalratchet.engine import normalized_key
+from evalratchet.engine import normalized_key, solved_rates
 from evalratchet.records import SuiteRun
 from evalratchet.store import Store
 from tests.conftest import git, make_repo
@@ -83,6 +83,7 @@ def fixture_run(
         for t, ch in enumerate(seq, start=1)
     ]
     members = []
+    written = []
     for case_id, t, outcome in trials + (extra_trials or []):
         fields = round_fields(record_id=f"{run_id}-{case_id}-{t}-{len(members)}", case_id=case_id)
         fields.update(
@@ -97,12 +98,16 @@ def fixture_run(
             if outcome == "error"
             else [{"type": "exit_code", "passed": outcome == "pass", "blocking": True}],
         )
-        members.append(store.append_record(run_id, fields).record_id)
+        fields["dependence"] = {**fields["dependence"], "process_id": 1000 + len(members)}
+        record = store.append_record(run_id, fields)
+        members.append(record.record_id)
+        written.append(record)
     done = run.model_copy(
         update={
             "member_record_ids": members,
             "state": state,
             "ended_at": started + timedelta(seconds=30),
+            **solved_rates(written),
         }
     )
     store.write_suite_run(done)
