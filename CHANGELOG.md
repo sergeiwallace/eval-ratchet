@@ -8,7 +8,20 @@
   neutral trial directory names (additive).
 - Benchmark fields: RoundRecord `wall_seconds` and `admission`, `cost_usd` null for runners that
   do not spend; SuiteRun `solved_cases`, `cost_per_solved_case_usd`,
-  `wall_seconds_per_solved_case` (additive). Reserved names for negative controls and ablation.
+  `wall_seconds_per_solved_case` (additive).
+- `compare` and `compare_runs` (previously not implemented): the comparability refusal naming each
+  difference, `latest` baseline selection, hold-for-confirmation, `compare --confirm` launching
+  the alternating confirmation run, Clopper-Pearson confirmation, waivers that validate only for a
+  listed human, `require_promotable`, and the ComparisonRefusal record. SuiteRun gains `purpose`,
+  `comparison_id`, `negative_control_run_id`, `ablation_clause` and `control_of`; Comparison gains
+  `comparison_id`, `split`, `compared_at`, `refusals`, `waiver_problems`, `negative_control`,
+  `ablation` and the useful-round fields; each case entry gains `status` and `confirmation`
+  (additive).
+- Negative-control suites (`[[suites]] negative_control`), leave-one-out ablation
+  (`[ablation] clauses`), grader anchor sets (`[anchors] dir`) feeding `anchor_set_version`, and
+  the `claude-plugin` runner's no-plugin arm recorded as its own run (additive).
+- `report --compare ID --format markdown`, `rounds`, `mark-useful`, the MCP `rounds` tool and the
+  API `useful_rounds` and `mark_useful` (additive).
 - Budget ledger (`evalratchet.budget`, `ledgers/<round_id>.json`): per-trial reservation of the cap
   plus one declared overshoot, settlement to actual cost, overshoot and unresolved usage fail the
   round, judge-call reservations, `[budget.pricing]`, `limit_source` must be `decision:<ref>`, and
@@ -19,7 +32,7 @@
   `refusal`; `RunnerIdentity` gains `call_max_input_tokens`, `call_max_output_tokens`,
   `overshoot_calls` and `plugin_arm` (additive).
 - `evalratchet mcp` (extra `mcp`, MCP Python SDK 2.x): the tools `list_suites`, `validate`,
-  `run_suite`, `report`, `compare` (not implemented) and `verify`, each returning the CLI's
+  `run_suite`, `report`, `compare` and `verify`, each returning the CLI's
   `--json` payload; the CLI and the tools share `evalratchet.commands` (additive).
 - OTLP/HTTP span export when `[telemetry] otlp_endpoint` is set (extra `otel`): one
   `telemetry.export_failed` warning on a failed export, and a configured endpoint without the

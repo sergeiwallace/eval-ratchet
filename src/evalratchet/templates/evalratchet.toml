@@ -44,6 +44,12 @@ limit_source = ""                      # required once any runner can spend mone
 confirm_trials = 10
 confidence = 0.95
 
+[anchors]
+dir = ""                               # empty = <cases_dir>/.anchors
+
+[ablation]
+clauses = []                           # [{ id = "...", without = "<commit or digest>" }]
+
 [judges]
 policy_ref = ""                        # empty = every model judge is advisory
 
