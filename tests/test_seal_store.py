@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -181,6 +182,13 @@ def index_an_excluded_file(clone: Path) -> None:
     [
         (lambda p: git(p, "update-ref", "refs/heads/leak", "HEAD"), "resolves other refs"),
         (index_an_excluded_file, "still holds the excluded path 'evals'"),
+        (lambda p: (p / ".git" / "hooks" / "x").symlink_to("/etc/hostname"), "holds a symlink"),
+        (lambda p: (p / ".git" / "commondir").write_text("/elsewhere\n"), "holds commondir"),
+        (lambda p: (p / ".git" / "gitdir").write_text("/elsewhere\n"), "holds gitdir"),
+        (
+            lambda p: (p / ".git" / "objects" / "info" / "alternates").write_text("/x\n"),
+            "holds objects/info/alternates",
+        ),
     ],
 )
 def test_given_a_copy_that_fails_its_check_when_a_trial_would_start_then_it_never_starts(
@@ -236,3 +244,41 @@ def test_given_host_git_hooks_when_fixtures_and_templates_are_made_then_none_run
     records = Store(tmp_path / "rec").read_records(run_id)
     assert sorted((r.case_id, r.outcome) for r in records) == [("c1", "pass"), ("f1", "pass")]
     assert code == 0
+
+
+def test_given_a_template_whose_git_dir_points_outside_when_prepared_then_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = seal._purge_excluded
+
+    def purge_and_link(clone: Path, exclude: list[str]) -> list[str]:
+        purged = real(clone, exclude)
+        (clone / ".git" / "commondir").write_text("/elsewhere\n")
+        return purged
+
+    monkeypatch.setattr(seal, "_purge_excluded", purge_and_link)
+    src = tmp_path / "src"
+    commit = make_repo(src, {"app.txt": "v1\n"})
+    store = seal.SealStore()
+    with pytest.raises(SealRefused, match="holds commondir"):
+        store.template(str(src), commit, ["evals"], tmp_path / "scratch", 0)
+    assert store.paths == ()
+    assert list((tmp_path / "scratch").iterdir()) == []
+
+
+def test_given_a_copy_that_hard_links_the_template_when_made_then_no_trial_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _, commit = template_repo(tmp_path)
+    real = shutil.copytree
+    monkeypatch.setattr(
+        shutil, "copytree", lambda s, d, *_, **__: real(s, d, copy_function=os.link)
+    )
+    try:
+        with (
+            pytest.raises(SealRefused, match="shares a file with its template"),
+            store.trial(str(tmp_path / "src"), commit, ["evals"], tmp_path / "scratch", 0),
+        ):
+            pytest.fail("the trial started")
+    finally:
+        store.close()

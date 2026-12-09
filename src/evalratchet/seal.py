@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -52,7 +53,7 @@ def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 def _local_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """The environment for git work on a repository the engine made: no global config either, so
     the host's hooks, templates and filters never run in or change a fixture or a trial clone."""
-    return _git_env({"GIT_CONFIG_GLOBAL": os.devnull, **(extra or {})})
+    return _git_env({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **(extra or {})})
 
 
 def git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
@@ -228,6 +229,40 @@ def _check_excluded_absent(clone: Path, exclude_paths: tuple[str, ...]) -> None:
             raise SealRefused(f"trial copy still holds the excluded path {rel!r}")
 
 
+def _inodes(root: Path) -> set[tuple[int, int]]:
+    found = set()
+    for dirpath, _, names in os.walk(root):
+        for name in names:
+            st = (Path(dirpath) / name).lstat()
+            found.add((st.st_dev, st.st_ino))
+    return found
+
+
+def check_git_dir(clone: Path, template: Path | None = None) -> None:
+    """Refuse a clone whose git directory could reach anything outside itself.
+
+    It must be a real directory holding no symlink, no `objects/info/alternates`, no `commondir`
+    or `gitdir` file and, for a copy, no file that shares an inode with its template's.
+    """
+    git_dir = clone / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        raise SealRefused(f"{git_dir} is not a plain git directory")
+    for rel in ("objects/info/alternates", "commondir", "gitdir"):
+        if (git_dir / rel).exists() or (git_dir / rel).is_symlink():
+            raise SealRefused(f"{git_dir} holds {rel}, which points outside the clone")
+    shared = _inodes(template / ".git") if template is not None else set()
+    for dirpath, dirnames, names in os.walk(git_dir):
+        for name in [*dirnames, *names]:
+            path = Path(dirpath) / name
+            st = path.lstat()
+            if stat.S_ISLNK(st.st_mode):
+                raise SealRefused(f"{git_dir} holds a symlink: {path.relative_to(git_dir)}")
+            if not stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) in shared:
+                raise SealRefused(
+                    f"{git_dir} shares a file with its template: {path.relative_to(git_dir)}"
+                )
+
+
 def _copy_template(src: Path, dest: Path) -> None:
     """Give dest its own copy of a sealed template: its `.git`, then the work tree written from it.
 
@@ -236,11 +271,13 @@ def _copy_template(src: Path, dest: Path) -> None:
     from the copied index, which holds the pinned commit less the purged paths. Measured on a
     34,000-file checkout this takes seconds where copying the work tree file by file took minutes.
     """
+    check_git_dir(src)
     dest.mkdir()
     try:
-        shutil.copytree(src / ".git", dest / ".git", symlinks=True)
-    except OSError as exc:
+        shutil.copytree(src / ".git", dest / ".git", symlinks=False)
+    except (OSError, shutil.Error) as exc:
         raise SealRefused(f"copying the sealed template failed: {exc}") from exc
+    check_git_dir(dest, template=src)
     git(dest, "-c", PARALLEL_CHECKOUT, "checkout-index", "--all", "--index", "--quiet",
         env=_local_env())  # fmt: skip
 
@@ -308,6 +345,7 @@ class SealStore:
             git(clone, "-c", PARALLEL_CHECKOUT, "-c", "advice.detachedHead=false", "checkout", "-q",
                 "--detach", commit, env=_local_env())  # fmt: skip
             purged = _purge_excluded(clone, exclude_paths)
+            check_git_dir(clone)
             verify_isolation(clone, commit, purged)
         except BaseException:
             shutil.rmtree(base, ignore_errors=True)
