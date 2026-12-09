@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.2 (2026-12-09)
+
+Breaking changes, before 1.0:
+
 - Fixed: a `command` or `inspect` trial whose `python3` (or other executable named like a Python
   interpreter) is a shell shim, a script that picks the real interpreter at run time, ended as a
   bare failure with no reason, because the sandbox mounted only the shim's directory. Before the
@@ -9,8 +13,6 @@
   resolves to such a script now refuses with exit 2, naming the resolved path, its shebang line
   and the fixes. The shim is never run or followed. With `[runners.command] ro_paths` set, a shim
   only logs a `sandbox.python_shim` warning, since those mounts can hold what it starts.
-- Fixed: an absolute `argv[0]` outside the system directories was not mounted in a `command`
-  trial, so it could not start. It is now mounted like a bare name found on `PATH`.
 - Changed: a name counts as a Python interpreter's only when it is `python`, `python3`,
   `python3.N`, `python3.Nt`, `pypy`, `pypy3` or `pypy3.N`. The `python3*` and `pypy*` patterns
   also matched tools such as `python3-config`, which would have been refused as shims and could
@@ -27,11 +29,16 @@
   only. `protected_paths` is the author's list of everything a grader depends on, so a file a
   check script sources or imports must be listed. `exit_code` graders and `{ fixture }`
   workspaces are graded as before.
-- Breaking: config load refuses (exit 2) a `protected_paths` entry holding a glob character
+- Config load refuses (exit 2) a `protected_paths` entry holding a glob character
   (`*`, `?`, `[`), one that is the repository root, and a symlink at or under a protected path
   whose chain, resolved hop by hop, passes through or ends at a path no protected path inside the
   repository covers. Before a run's first trial the engine checks the same at every arm's pinned
   commit and refuses with exit 2.
+
+Changes:
+
+- Fixed: an absolute `argv[0]` outside the system directories was not mounted in a `command`
+  trial, so it could not start. It is now mounted like a bare name found on `PATH`.
 
 ## 0.2.1 (2026-12-09)
 
