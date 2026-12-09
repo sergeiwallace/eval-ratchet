@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.2.1 (2026-12-09)
+
+Breaking changes, before 1.0:
+
+- Model judges now set `judge_id` in the comparability key, so a round graded by a model judge
+  does not compare with one recorded before 0.2.1. A JudgeCalibration requires `run_ids`, so a
+  calibration stored by 0.2.0 does not load; only `calibrate --run` stores one now.
+- An unknown model family counts as the case author's: in admission's task-validity reviewer
+  check and in the fix gate, a reviewer or verifier of an unknown family is no longer independent.
+- The reach check refuses a trial whose mounts can read a run's sealed template.
+- A venv that holds evalratchet itself (or any other protected path) is no longer mounted whole
+  in a trial; an interpreter from it runs from its base installation, without the venv's
+  packages.
+
+Changes:
+
 - Fixed: a `command` trial whose executable is an interpreter installed outside the system
   directories (uv-managed, python-build-standalone, pyenv-style or a venv over one, and every
   `uvx` run) started without its standard library. For an executable named like a Python
