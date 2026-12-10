@@ -18,15 +18,17 @@ from tests.conftest import IDENTITY, git, make_repo
 from tests.runs import compare_project, fixture_run
 
 STUB = 'import os\nif hasattr(os, "O_PATH"):\n    del os.O_PATH\n'
-# An optional extra that is not installed is skipped; a missing evalratchet module is not.
+# A module whose optional extra is not installed is skipped (directly or through the engine's
+# install-line ImportError); any other import failure is not.
 IMPORT_ALL = """
 import importlib, pkgutil, evalratchet
 names = [m.name for m in pkgutil.walk_packages(evalratchet.__path__, "evalratchet.")]
 for name in names:
     try:
         importlib.import_module(name)
-    except ModuleNotFoundError as exc:
-        if (exc.name or "").partition(".")[0] == "evalratchet":
+    except ImportError as exc:
+        missing = exc if isinstance(exc, ModuleNotFoundError) else exc.__context__
+        if not isinstance(missing, ModuleNotFoundError) or (missing.name or "").startswith("evalratchet"):
             raise
 print(len(names))
 """
