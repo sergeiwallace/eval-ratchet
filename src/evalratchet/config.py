@@ -388,7 +388,24 @@ def covers(prefix: str, rel: str) -> bool:
 
 
 MAX_LINK_HOPS = 40  # the kernel's own limit on links in one path resolution
-_PATH_OPEN = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# O_PATH (Linux) opens a directory with no read bit; elsewhere, as on macOS, a read-only
+# descriptor keeps the directory and no-follow checks and refuses such a directory instead.
+_HAS_O_PATH = hasattr(os, "O_PATH")
+_PATH_OPEN = (
+    (os.O_PATH if _HAS_O_PATH else os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+)
+
+
+def _open_component(name: str | Path, here: str, dir_fd: int | None = None) -> int:
+    try:
+        return os.open(name, _PATH_OPEN, dir_fd=dir_fd)
+    except PermissionError:
+        if _HAS_O_PATH:
+            raise
+        raise ConfigError(
+            f"cannot resolve a link chain through {here!r}: the directory has no read bit, and "
+            "this platform has no O_PATH to open it without one"
+        ) from None
 
 
 def resolve_chain(root: Path, rel: str) -> tuple[str, list[str], bool] | None:
@@ -397,7 +414,7 @@ def resolve_chain(root: Path, rel: str) -> tuple[str, list[str], bool] | None:
     following one implicitly. Returns (the terminal path, every link passed through in order,
     whether the terminal exists), or None when the chain leaves the tree, names an absolute
     target or passes more than MAX_LINK_HOPS links."""
-    fds = [os.open(root, _PATH_OPEN)]
+    fds = [_open_component(root, ".")]
     names: list[str] = []
     links: list[str] = []
     pending = list(reversed(rel.split("/")))
@@ -431,7 +448,7 @@ def resolve_chain(root: Path, rel: str) -> tuple[str, list[str], bool] | None:
                 return here, links, True
             if not stat.S_ISDIR(st.st_mode):
                 return None
-            fds.append(os.open(part, _PATH_OPEN, dir_fd=fds[-1]))
+            fds.append(_open_component(part, here, fds[-1]))
             names.append(part)
         return "/".join(names), links, True
     finally:
