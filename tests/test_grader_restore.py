@@ -1,5 +1,6 @@
 """Grading from a trusted copy: before a grader reads a trial's clone, the engine restores every
-`[integrity] protected_paths` entry in it from the run's sealed template (contract section 4.1).
+`[integrity] protected_paths` entry in it from the run's sealed template, and in a `{ fixture }`
+workspace every file a `command` grader's argv names that the fixture holds (contract 4.1).
 
 A `command` runner trial whose argv rewrites the clone stands in for an agent trial, which can
 write anything in its clone.
@@ -258,20 +259,161 @@ def test_given_a_command_grader_that_runs_an_unprotected_script_when_graded_then
     assert [p.path for p in command.restored_paths] == ["anchors/a"]
 
 
-def test_given_a_fixture_workspace_when_graded_then_nothing_is_restored_or_flagged(
+class FixtureCase:
+    """A `{ fixture }` case whose files are written into the case directory, with `outside` a
+    directory beyond the workspace that the trial may write (an `rw_paths` mount)."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        files: dict[str, str],
+        trial: str,
+        grader_argv: list[str],
+        seal: str = "",
+    ) -> None:
+        self.root = tmp_path / "p"
+        self.outside = tmp_path / "outside"
+        self.outside.mkdir()
+        trial = trial.replace("OUTSIDE", str(self.outside))
+        extra = seal + f'[runners.command]\nrw_paths = ["{self.outside}"]\n'
+        self.cfg = write_config(self.root, tmp_path / "rec", extra=extra)
+        write_case(self.root, "c", case_body(trial, grader_argv), files)
+        self.store = Store(tmp_path / "rec")
+
+    def run(self) -> tuple[int, Any]:
+        return cli_json("run", "--suite", "s", "--config", str(self.cfg))
+
+    def record(self) -> RoundRecord:
+        code, data = self.run()
+        assert code != 2, data
+        (record,) = self.store.read_records(data["run"]["run_id"])
+        return record
+
+
+def test_given_a_fixture_trial_that_rewrites_its_check_script_when_graded_then_the_case_directorys_script_decides(
     tmp_path: Path,
 ) -> None:
-    root = tmp_path / "p"
-    cfg = write_config(root, tmp_path / "rec", extra='[integrity]\nprotected_paths = ["x"]\n')
-    body = case_body("printf 'exit 0\\n' > check.sh", ["sh", "check.sh"])
-    write_case(root, "c", body, {"fixture/check.sh": "exit 1\n"})
-    make_repo(root, {"x": "x\n"})
+    case = FixtureCase(
+        tmp_path, {"fixture/check.sh": "exit 1\n"}, "printf 'exit 0\\n' > check.sh",
+        ["sh", "check.sh"],
+    )  # fmt: skip
 
-    code, data = cli_json("run", "--suite", "s", "--config", str(cfg))
+    record = case.record()
 
-    (record,) = Store(tmp_path / "rec").read_records(data["run"]["run_id"])
     command = record.grader_results[0]
-    assert (command.passed, command.restored_paths, command.unprotected_paths) == (True, [], [])
+    assert (record.outcome, command.passed) == ("fail", False)
+    assert [p.model_dump() for p in command.restored_paths] == [
+        {"path": "check.sh", "sha256": sha("exit 1\n")}
+    ]
+    assert command.unprotected_paths == []
+
+
+def test_given_a_fixture_check_script_replaced_by_a_symlink_outside_the_workspace_when_graded_then_no_write_lands_outside(
+    tmp_path: Path,
+) -> None:
+    case = FixtureCase(
+        tmp_path,
+        {"fixture/check.sh": "exit 1\n"},
+        "printf 'exit 0\\n' > OUTSIDE/fake.sh && rm check.sh && ln -s OUTSIDE/fake.sh check.sh",
+        ["sh", "check.sh"],
+    )
+
+    record = case.record()
+    after = snapshot(case.outside)
+
+    assert (record.outcome, record.grader_results[0].passed) == ("fail", False)
+    assert list(after) == ["fake.sh"]
+    assert after["fake.sh"][2] == b"exit 0\n"
+
+
+def test_given_a_fixture_grader_script_kept_beside_case_toml_and_not_in_the_fixture_when_run_then_it_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    case = FixtureCase(
+        tmp_path, {"check.sh": "exit 1\n"}, "printf 'exit 0\\n' > check.sh", ["sh", "check.sh"]
+    )
+
+    code, data = case.run()
+
+    assert code == 2, data
+    assert "'check.sh'" in data["error"] and "absent at the pinned commit" in data["error"]
+    assert [case.store.read_records(r) for r in case.store.run_ids()] == [[]]
+
+
+def test_given_a_fixture_grader_argv_naming_a_file_the_trial_writes_when_graded_then_the_trials_file_is_read(
+    tmp_path: Path,
+) -> None:
+    case = FixtureCase(
+        tmp_path, {"fixture/make.sh": "true\n"}, "mkdir out && echo ok > out/report.txt",
+        ["test", "-s", "out/report.txt"],
+    )  # fmt: skip
+
+    record = case.record()
+
+    command = record.grader_results[0]
+    assert (record.outcome, command.passed, command.restored_paths) == ("pass", True, [])
+
+
+def test_given_a_fixture_check_script_that_seal_exclude_paths_removes_when_run_then_it_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    case = FixtureCase(
+        tmp_path, {"fixture/check.sh": "exit 1\n"}, "printf 'exit 0\\n' > check.sh",
+        ["sh", "check.sh"], seal='exclude_paths = ["evals", "check.sh"]\n',
+    )  # fmt: skip
+
+    code, data = case.run()
+
+    assert code == 2, data
+    assert "'check.sh'" in data["error"] and "absent at the pinned commit" in data["error"]
+    assert [case.store.read_records(r) for r in case.store.run_ids()] == [[]]
+
+
+def test_given_a_fixture_grader_argv_reaching_its_script_through_dot_dot_when_run_then_it_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    case = FixtureCase(
+        tmp_path, {"fixture/check.sh": "exit 1\n", "fixture/dir/x": "x\n"}, "true",
+        ["sh", "dir/../check.sh"],
+    )  # fmt: skip
+
+    code, data = case.run()
+
+    assert code == 2, data
+    assert "'dir/../check.sh'" in data["error"] and "direct path" in data["error"]
+    assert [case.store.read_records(r) for r in case.store.run_ids()] == [[]]
+
+
+def test_given_a_clone_grader_argv_reaching_its_script_through_dot_dot_when_run_then_it_is_refused_with_exit_2(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(
+        tmp_path, {"check.sh": "exit 1\n", "dir/x": "x\n"}, ["check.sh"], "true",
+        ["sh", "dir/../check.sh"],
+    )  # fmt: skip
+
+    code, data = repo.run()
+
+    assert code == 2, data
+    assert "'dir/../check.sh'" in data["error"] and "direct path" in data["error"]
+    assert [repo.store.read_records(r) for r in repo.store.run_ids()] == [[]]
+
+
+def test_given_a_fixture_grader_naming_its_script_in_an_option_value_when_the_trial_rewrites_it_then_the_case_directorys_script_decides(
+    tmp_path: Path,
+) -> None:
+    case = FixtureCase(
+        tmp_path, {"fixture/check.sh": "exit 1\n"}, "printf 'exit 0\\n' > check.sh",
+        ["sh", "-c", 'sh "${1#--file=}"', "grader", "--file=check.sh"],
+    )  # fmt: skip
+
+    record = case.record()
+
+    command = record.grader_results[0]
+    assert (record.outcome, command.passed) == ("fail", False)
+    assert [p.model_dump() for p in command.restored_paths] == [
+        {"path": "check.sh", "sha256": sha("exit 1\n")}
+    ]
 
 
 def test_given_a_kept_comparison_when_rerun_then_the_restored_digests_are_the_same(

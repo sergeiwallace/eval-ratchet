@@ -142,14 +142,16 @@ class CommandRunner:
 
     def check_case(self, case: EvalCase) -> None:
         """Before any trial: refuse a Python shim script among the executables, unless
-        `ro_paths` is set, when it only warns (those mounts may hold what the shim starts)."""
+        `ro_paths` is set, when it only warns (those mounts may hold what the shim starts). A
+        shim named more than once is reported once, under the first name that found it."""
         path = os.environ.get("PATH")
-        shims = []
+        by_file: dict[str, str] = {}
         for name in executables(case):
             found = shutil.which(name, path=path)
             shim = sandbox.python_shim(name, Path(found)) if found else None
             if shim is not None:
-                shims.append(shim)
+                by_file.setdefault(os.path.realpath(found), shim)
+        shims = list(by_file.values())
         if shims and self.settings.ro_paths:
             get_logger().warning("sandbox.python_shim", case=case.case_id, found="; ".join(shims))
             return
