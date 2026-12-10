@@ -25,9 +25,18 @@
   workspace, the engine now restores every path a `command` grader's argv names that the fixture
   holds, from the fixture as committed from the case directory, with the same no-follow restore
   clones use, and records each restored file in `restored_paths`. An argv path the case
-  directory holds beside `case.toml` but not in the fixture refuses the run with exit 2. A
-  grader's argv that names a fixture file the trial is meant to change now grades the fixture's
-  copy of it. Clone workspaces are unchanged.
+  directory holds, beside `case.toml` or in the fixture, that the fixture's sealed template
+  does not hold (`seal.exclude_paths` removed it) refuses the run with exit 2. A grader's argv
+  that names a fixture file the trial is meant to change now grades the fixture's copy of it.
+  For a `{ fixture }` case, each file a check script reads must be named in the grader's argv
+  or kept inside the script, because a fixture file argv does not name is graded as the trial
+  left it.
+- Changed: a `command` grader's argv word that reaches a path through a `..` after a directory,
+  such as `dir/../check.sh`, refuses the run with exit 2 before its first trial, in clone and
+  fixture workspaces alike. 0.2.2 accepted it and restored `check.sh`, while the grader's shell
+  resolved the word through `dir`, which the trial could replace with a link. Write the direct
+  path. The text after the first `=` of an option word, such as `--file=check.sh`, now counts as
+  an argv path under the same rules.
 - Fixed: a Python shim named in both a command case's argv and its `requires` was named twice in
   the refusal. Each shim now appears once, keyed on its resolved path, under the first name that
   found it.

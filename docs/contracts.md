@@ -553,14 +553,20 @@ same digests from the same commit. A grader declares `reads_clone = False` when 
 the clone (`exit_code` does); a plugin that does not say is taken to read it. A case whose
 graders do not read the clone is graded with no restore.
 
+An argv path word is a relative word that is not an option, or the text after the first `=` of
+an option word (`--file=check.sh` names `check.sh`), and that does not start by climbing out with
+`..`. A word that reaches its path through a `..` after a directory, such as `dir/../check.sh`,
+refuses the run (exit 2) before its first trial, for every workspace kind: the grader's shell
+resolves it through `dir`, which the trial can replace with a link. Write the direct path.
+
 A gone template, a path absent at the commit that a `command` grader's argv names under a
 protected path, a pinned symlink whose target the restore does not write, a pinned entry that is
 neither a file nor a link (a submodule), or a write that cannot be done safely refuses the trial
 (exit 2, the reason naming the path, no RoundRecord written), and no grader runs.
 
 `unprotected_paths` is a best-effort hint drawn from argv only. A `command` grader's argv word
-that names a file at the pinned commit not under any protected path (a relative word that is not
-an option and does not climb out with `..`) is recorded there and does not refuse the trial:
+that names a file at the pinned commit not under any protected path is recorded there and does
+not refuse the trial:
 argv words cannot be told from paths reliably, and a suite may grade with repository code the
 change under test is meant to edit. A file the script sources or imports, or a path inside a
 shell string, never appears there; the engine does not infer a script's dependencies, so the
@@ -574,14 +580,17 @@ Before any grader reads the workspace, the engine restores, with the same restor
 rules as above, every path a `command` grader's argv names (the same argv words) that the
 fixture holds, a directory with all its files, and lists each restored file in
 `restored_paths`. A file the trial rewrote, deleted or replaced with a link is put back, and no
-write follows a link the trial planted. An argv word naming a path the case directory holds
-beside `case.toml` but not in the fixture refuses the run (exit 2) before its first trial, and
-the restore refuses the trial the same way, because the grader would read whatever the trial
-left at that path. An argv word the case directory does not hold at all, a command name or a
-file the trial writes such as `out/report.txt`, is left as the trial left it. So a grader's
-argv must not name a fixture file the trial is meant to change: the restore would grade the
-fixture's copy. Name a check script instead, and have it run the trial's files.
-`unprotected_paths` stays empty for a fixture.
+write follows a link the trial planted. An argv word naming a path the case directory holds,
+in the fixture or beside `case.toml`, that the fixture's template does not hold refuses the run
+(exit 2) before its first trial, and the restore refuses the trial the same way, because the
+grader would read whatever the trial left at that path. That covers a script kept beside
+`case.toml` and a fixture file `seal.exclude_paths` removes. An argv word the case directory
+does not hold at all, a command name or a file the trial writes such as `out/report.txt`, is
+left as the trial left it. So a grader's argv must not name a fixture file the trial is meant to
+change: the restore would grade the fixture's copy. Name a check script instead, and have it
+run the trial's files. For a `{ fixture }` case, each file a check script reads must be named in
+the grader's argv or kept inside the script, because a fixture file argv does not name is
+graded as the trial left it. `unprotected_paths` stays empty for a fixture.
 
 ## 5. Records
 
