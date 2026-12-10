@@ -11,6 +11,7 @@ from evalratchet import anchors
 from evalratchet.graders.deterministic import ExitCodeGrader
 from evalratchet.records import GraderResult
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, cli_json, write_case, write_config
 
 EXIT_CASE = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
@@ -58,6 +59,7 @@ def changed_grader(monkeypatch: pytest.MonkeyPatch, changed: str = "exit_code") 
     monkeypatch.setattr(anchors, "grader_digest", lambda t: "f" * 64 if t == changed else real(t))
 
 
+@needs_bwrap
 def test_given_a_changed_grader_that_still_classifies_its_anchors_when_its_rounds_are_compared_then_they_are_comparable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -71,6 +73,7 @@ def test_given_a_changed_grader_that_still_classifies_its_anchors_when_its_round
     assert (code, data["verdict"]) == (0, "keep")
 
 
+@needs_bwrap
 def test_given_a_changed_grader_that_fails_its_anchor_set_when_its_rounds_are_compared_then_every_round_it_scores_is_not_comparable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,6 +99,7 @@ def test_given_a_changed_grader_that_fails_its_anchor_set_when_its_rounds_are_co
     assert "anchor set exit_code: exit-1-fails: want passed=False, got True" in result.stderr
 
 
+@needs_bwrap
 def test_given_a_grader_with_no_anchor_set_when_it_changes_then_the_key_changes_and_compare_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

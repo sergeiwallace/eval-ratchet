@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fixed: importing evalratchet on a platform without `os.O_PATH`, such as macOS, raised
+  AttributeError; 0.2.2 and 0.2.3 could not start there. On such a platform the engine resolves a
+  protected link chain from read-only directory descriptors, which keep the directory and
+  no-follow checks, and a chain through a directory with no read bit is refused with exit 2
+  naming it. Restoring a protected directory with no read bit, which needs `O_PATH` and
+  `/proc/self/fd`, is refused with exit 2 naming the directory instead of crashing. Linux
+  behaviour is unchanged. A new `macos` CI job installs the package, runs `--version`, `init` and
+  `validate` in an empty directory and the tests that need no sandbox; the release workflow does
+  not wait on it.
+
 ## 0.2.3 (2026-12-10)
 
 Breaking changes, before 1.0:

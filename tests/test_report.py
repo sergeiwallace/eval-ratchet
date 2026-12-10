@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.agents import needs_bwrap
 from tests.helpers import cli, cli_json
 from tests.runs import Project, compare, compare_project, fixture_run, pair_key
 
@@ -19,6 +20,7 @@ def markdown(cfg: Path, comparison_id: str) -> str:
     return result.stdout
 
 
+@needs_bwrap
 def test_given_a_held_comparison_of_real_runs_when_reported_then_the_markdown_leads_with_the_verdict_and_carries_no_output_or_paths(
     tmp_path: Path, monkeypatch
 ) -> None:

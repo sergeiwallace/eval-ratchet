@@ -497,6 +497,11 @@ def _open_dir_at(name: str, dir_fd: int) -> int:
             raise
         return fd
     # No read bit: an O_PATH descriptor needs none, and its /proc link names the opened inode.
+    if not hasattr(os, "O_PATH") or not os.path.isdir("/proc/self/fd"):
+        raise EnvironmentRefused(
+            f"cannot restore the directory {name!r}: it has no read bit, and giving one back "
+            "without following a link needs O_PATH and /proc/self/fd, which this platform lacks"
+        )
     path_fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                       dir_fd=dir_fd)  # fmt: skip
     try:

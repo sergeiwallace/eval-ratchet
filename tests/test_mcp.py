@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 needs_mcp = pytest.mark.skipif(
@@ -48,6 +49,7 @@ def call(cfg: Path, tool: str, args: dict[str, Any] | None = None) -> Any:
     return serve_once(go)
 
 
+@needs_bwrap
 @needs_mcp
 def test_given_the_packaged_server_when_run_suite_is_called_then_it_returns_the_suite_run_the_store_holds(
     tmp_path: Path,
@@ -136,6 +138,7 @@ def test_given_a_key_mismatch_when_compare_is_called_then_it_returns_the_refusal
     assert "effort differs outside the candidate dimension" in result.structured_content["error"]
 
 
+@needs_bwrap
 @needs_mcp
 def test_given_the_plugin_registration_when_a_client_starts_it_over_stdio_then_it_runs_a_suite(
     tmp_path: Path,

@@ -9,6 +9,7 @@ import pytest
 from evalratchet.errors import SealRefused
 from evalratchet.seal import sealed_clone, verify_isolation
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.conftest import git, make_repo
 from tests.helpers import cli, write_case, write_config
 
@@ -171,6 +172,7 @@ def test_given_a_floor_above_free_space_when_run_then_each_trial_is_refused_and_
     assert [r.outcome for r in records] == ["error", "error"]
 
 
+@needs_bwrap
 @pytest.mark.parametrize(("code", "outcome"), [(0, "pass"), (2, "pass"), (3, "error")])
 def test_given_an_admission_command_when_run_then_its_exit_code_admits_holds_or_refuses(
     tmp_path: Path, code: int, outcome: str
@@ -203,6 +205,7 @@ spec = { equals = 0 }
 """
 
 
+@needs_bwrap
 def test_given_a_trial_when_it_runs_then_only_enumerated_environment_names_reach_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -268,6 +271,7 @@ def self_repo(tmp_path: Path) -> tuple[Path, str, str]:
     return cfg, first, second
 
 
+@needs_bwrap
 def test_given_a_self_workspace_when_run_at_a_commit_then_that_commit_is_sealed_and_keyed(
     tmp_path: Path,
 ) -> None:
@@ -304,6 +308,7 @@ def test_given_a_self_workspace_outside_any_repository_when_validated_then_refus
     assert "needs the config inside a git repository" in result.stderr
 
 
+@needs_bwrap
 def test_given_a_trial_when_it_reads_records_dir_paths_then_none_are_in_its_workspace(
     tmp_path: Path,
 ) -> None:

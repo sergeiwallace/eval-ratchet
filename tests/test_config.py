@@ -6,6 +6,7 @@ import pytest
 
 from evalratchet import load_config
 from evalratchet.errors import ConfigError
+from tests.agents import needs_bwrap
 from tests.conftest import make_repo
 from tests.helpers import cli, write_case, write_config
 
@@ -174,6 +175,7 @@ def test_given_the_config_edited_between_commands_when_read_then_the_new_value_a
     assert cli("validate", "--config", str(cfg)).exit_code == 2
 
 
+@needs_bwrap
 @pytest.mark.parametrize("prefix", ["~", "$HOME", "${HOME}"])
 def test_given_an_admission_command_under_home_when_a_suite_runs_then_its_path_expands(
     tmp_path: Path, isolated_home: Path, prefix: str

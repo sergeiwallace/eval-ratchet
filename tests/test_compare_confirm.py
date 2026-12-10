@@ -13,10 +13,12 @@ from evalratchet.compare import improvement_confirmed, regression_confirmed
 from evalratchet.errors import ConfirmationCapReached
 from evalratchet.records import Comparison, PromotionRefused, require_promotable
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli
 from tests.runs import Project, compare, compare_project, fixture_run, pair_key
 
 
+@needs_bwrap
 def test_given_a_seeded_regression_when_compared_then_it_holds_and_the_confirmation_run_reverts_it(
     tmp_path: Path,
 ) -> None:
@@ -61,6 +63,7 @@ def test_given_a_seeded_regression_when_compared_then_it_holds_and_the_confirmat
     assert again["confirmation_run_ids"] == data["confirmation_run_ids"]
 
 
+@needs_bwrap
 def test_given_a_flaky_suspected_regression_when_the_confirmation_run_clears_it_then_it_is_changed_not_decisive_and_the_verdict_keeps(
     tmp_path: Path,
 ) -> None:
@@ -79,6 +82,7 @@ def test_given_a_flaky_suspected_regression_when_the_confirmation_run_clears_it_
     assert p.store.read_suite_run(cand).state == "kept"
 
 
+@needs_bwrap
 def test_given_a_config_that_no_longer_reproduces_an_arm_when_confirm_is_asked_then_nothing_launches_and_the_verdict_stays_held(
     tmp_path: Path,
 ) -> None:

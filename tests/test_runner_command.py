@@ -13,6 +13,7 @@ from evalratchet.records import EvalCase
 from evalratchet.runners.command import CommandRunner
 from evalratchet.sandbox import Protected
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 EXIT0 = """
@@ -47,6 +48,7 @@ def test_given_an_unknown_runner_name_when_resolved_then_refused() -> None:
         plugins.runner_class("nope")
 
 
+@needs_bwrap
 def test_given_no_command_table_when_run_then_the_prompt_runs_with_bash_and_output_is_captured(
     tmp_path: Path,
 ) -> None:
@@ -61,6 +63,7 @@ def test_given_no_command_table_when_run_then_the_prompt_runs_with_bash_and_outp
     assert "OUT-MARK" not in record_json and "ERR-MARK" not in record_json
 
 
+@needs_bwrap
 def test_given_a_command_table_with_stdin_and_cwd_when_run_then_both_apply(tmp_path: Path) -> None:
     body = (
         """
@@ -82,6 +85,7 @@ cwd = "sub"
     assert lines[1] == "from-stdin"
 
 
+@needs_bwrap
 def test_given_a_trial_past_its_timeout_when_run_then_it_is_killed_and_recorded_as_error(
     tmp_path: Path,
 ) -> None:
@@ -113,6 +117,7 @@ def test_given_a_runner_instance_when_identity_is_read_then_it_has_no_side_effec
     assert ident.resource_limits == {"timeout_s": 7}
 
 
+@needs_bwrap
 def test_given_a_workspace_when_run_directly_then_only_the_workspace_and_artifacts_are_written(
     tmp_path: Path,
 ) -> None:
@@ -159,6 +164,7 @@ def test_given_a_required_executable_missing_from_path_when_run_then_the_round_i
     assert store.read_records(run_dir.name) == []
 
 
+@needs_bwrap
 def test_given_every_required_executable_on_path_when_run_then_the_trial_runs(
     tmp_path: Path,
 ) -> None:
