@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import pkgutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,8 +17,19 @@ from evalratchet.config import resolve_chain
 from tests.conftest import IDENTITY, git, make_repo
 from tests.runs import compare_project, fixture_run
 
-STUB = "import os\ndel os.O_PATH\n"
-OPTIONAL = {"evalratchet.mcp_server", "evalratchet.telemetry", "evalratchet.runners.inspect_task"}
+STUB = 'import os\nif hasattr(os, "O_PATH"):\n    del os.O_PATH\n'
+# An optional extra that is not installed is skipped; a missing evalratchet module is not.
+IMPORT_ALL = """
+import importlib, pkgutil, evalratchet
+names = [m.name for m in pkgutil.walk_packages(evalratchet.__path__, "evalratchet.")]
+for name in names:
+    try:
+        importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").partition(".")[0] == "evalratchet":
+            raise
+print(len(names))
+"""
 
 
 def without_o_path(
@@ -45,15 +55,9 @@ def cli_without_o_path(
 def test_given_no_o_path_when_every_engine_module_is_imported_then_none_raises(
     tmp_path: Path,
 ) -> None:
-    names = sorted(
-        m.name
-        for m in pkgutil.walk_packages(evalratchet.__path__, "evalratchet.")
-        if m.name not in OPTIONAL
-    )
-    code = "import importlib\n" + "".join(f"importlib.import_module({n!r})\n" for n in names)
-    out = without_o_path(code, tmp_path)
+    out = without_o_path(IMPORT_ALL, tmp_path)
     assert out.returncode == 0, out.stderr
-    assert len(names) > 20
+    assert int(out.stdout) > 20
 
 
 def test_given_no_o_path_when_version_init_validate_and_report_run_then_each_succeeds(
