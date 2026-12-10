@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.4 (2026-12-10)
+
+Changes:
+
 - Fixed: importing evalratchet on a platform without `os.O_PATH`, such as macOS, raised
   AttributeError; 0.2.2 and 0.2.3 could not start there. On such a platform the engine resolves a
   protected link chain from read-only directory descriptors, which keep the directory and

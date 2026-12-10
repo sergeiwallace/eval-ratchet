@@ -1,7 +1,7 @@
 {
   "name": "evalratchet",
   "displayName": "evalratchet",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Validate eval suites, run them, read their reports and verify their hash-chained records with evalratchet.",
   "author": {
     "name": "evalratchet contributors",
