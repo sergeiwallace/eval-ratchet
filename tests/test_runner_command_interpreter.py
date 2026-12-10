@@ -255,7 +255,7 @@ def test_given_a_non_interpreter_executable_in_an_interpreter_prefix_when_a_comm
 def python_shim(root: Path, prefix: Path, name: str = "python3") -> Path:
     """A `python3` (or `name`) that picks the interpreter at run time: $VIRTUAL_ENV, then the nearest .venv
     above $PWD, then a versioned interpreter by absolute path."""
-    (root / "bin").mkdir(parents=True)
+    (root / "bin").mkdir(parents=True, exist_ok=True)
     shim = root / "bin" / name
     shim.write_text(
         "#!/usr/bin/env bash\n"
@@ -341,6 +341,31 @@ def test_given_a_python_shim_and_ro_paths_holding_its_target_when_a_command_roun
     result, records = run_argv(tmp_path, shim.parent, ["python3", "-c", "import json"], extra=extra)
     assert_passed(result, records)
     assert "sandbox.python_shim" in result.stderr
+
+
+@needs_bwrap
+def test_given_one_shim_named_in_argv_and_requires_when_a_command_round_runs_then_its_finding_is_printed_once(
+    tmp_path: Path, prefix: Path
+) -> None:
+    shim = python_shim(tmp_path / "shim", prefix)
+    argv = ["python3", "-c", "import json"]
+    result, _ = run_argv(tmp_path, shim.parent, argv, requires=["python3"])
+    assert result.exit_code == 2, result.stdout + result.stderr
+    assert result.stderr.count(f"resolves to {shim}, a script") == 1, result.stderr
+    assert "real interpreter first on the run's PATH" in result.stderr
+
+
+@needs_bwrap
+def test_given_two_different_shims_in_argv_and_requires_when_a_command_round_runs_then_both_findings_are_printed(
+    tmp_path: Path, prefix: Path
+) -> None:
+    python = python_shim(tmp_path / "shim", prefix)
+    pypy = python_shim(tmp_path / "shim", prefix, "pypy3")
+    argv = ["python3", "-c", "import json"]
+    result, _ = run_argv(tmp_path, python.parent, argv, requires=["pypy3"])
+    assert result.exit_code == 2, result.stdout + result.stderr
+    for shim in (python, pypy):
+        assert result.stderr.count(f"resolves to {shim}, a script") == 1, result.stderr
 
 
 @needs_bwrap
