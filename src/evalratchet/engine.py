@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import platform
 import posixpath
 import random
@@ -177,6 +178,38 @@ class Restored:
     unprotected: dict[int, list[str]] = field(default_factory=dict)  # by grader index
 
 
+def _command_argv_paths(case: LoadedCase) -> dict[int, list[str]]:
+    """Each `command` grader's argv paths, by grader index."""
+    graders = case.record.graders
+    return {
+        i: _argv_paths(g.spec.get("argv")) for i, g in enumerate(graders) if g.type == "command"
+    }
+
+
+def _beside_case(case: LoadedCase, word: str) -> bool:
+    """Whether the case directory holds `word` outside the fixture, where a grader's argv,
+    which resolves inside the workspace, cannot reach it."""
+    fixture = Path(os.path.abspath(case.case_dir / (case.record.workspace.fixture or ".")))
+    held = Path(os.path.abspath(case.case_dir / word))
+    return os.path.lexists(held) and not held.is_relative_to(fixture)
+
+
+def fixture_plan(
+    case: LoadedCase, template: Path | None, commit: str, exclude_paths: tuple[str, ...]
+) -> tuple[list[str], list[str]]:
+    """(the argv paths of a `{ fixture }` case's `command` graders that the fixture holds, those
+    the case directory holds outside it). Raises IntegrityRefused (exit 2) through
+    `pinned_plan` when the fixture's template is gone, a path of the second kind is not in the
+    fixture, or a pinned link reaches a path the restore does not write."""
+    words = sorted({w for ws in _command_argv_paths(case).values() for w in ws})
+    if not words:
+        return [], []
+    required = [w for w in words if _beside_case(case, w)]
+    entries, _ = pinned_plan(template, commit, exclude_paths, words, required)
+    held = [w for w in words if any(covers(w, path) for _, _, path in entries)]
+    return held, required
+
+
 def _is_config_repo(cfg: Config, source: str) -> bool:
     if cfg.repo_root is None or "://" in source or source.startswith("git@"):
         return False
@@ -187,15 +220,13 @@ def _restore_inputs(
     cfg: Config, case: LoadedCase, source: str
 ) -> tuple[list[str], list[str], dict[int, list[str]]] | None:
     """(protected paths in the clone, those a `command` grader runs, each command grader's argv
-    paths by index), or None when the case is graded with no restore: a `{ fixture }`
-    workspace, or graders that do not read the clone."""
+    paths by index) for a `{ repo, commit }` or `@self` workspace, or None when its graders do
+    not read the clone."""
     graders = case.record.graders
-    if case.record.workspace.fixture is not None or not any(_reads_clone(g) for g in graders):
+    if not any(_reads_clone(g) for g in graders):
         return None
     rels = cfg.clone_protected_paths() if _is_config_repo(cfg, source) else []
-    named = {
-        i: _argv_paths(g.spec.get("argv")) for i, g in enumerate(graders) if g.type == "command"
-    }
+    named = _command_argv_paths(case)
     words = sorted({w for ws in named.values() for w in ws})
     required = [w for w in words if any(covers(r, w) for r in rels)]
     return rels, required, named
@@ -207,9 +238,14 @@ def preflight_protected(prep: PreparedRun, seals: SealStore) -> None:
     cfg = prep.cfg
     seen: set[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = set()
     for case in prep.cases:
-        if case.record.workspace.fixture is not None:
-            continue
         source, commit = workspace_source(cfg, case, prep.harness_commit, seals)
+        if case.record.workspace.fixture is not None:
+            if _command_argv_paths(case):
+                tmpl = seals.template(
+                    source, commit, cfg.seal.exclude_paths, cfg.scratch_path, cfg.seal.min_free_mb
+                )
+                fixture_plan(case, tmpl.path, commit, tmpl.exclude_paths)
+            continue
         inputs = _restore_inputs(cfg, case, source)
         if inputs is None or not inputs[0]:
             continue
@@ -226,11 +262,17 @@ def preflight_protected(prep: PreparedRun, seals: SealStore) -> None:
 
 def restore_clone(cfg: Config, case: LoadedCase, source: str, clone: SealedClone) -> Restored:
     """Restore every protected path in a trial's clone of the config's repository from the
-    run's sealed template, and name the paths a `command` grader runs that nothing protects.
+    run's sealed template, and name the paths a `command` grader runs that nothing protects. In
+    a `{ fixture }` workspace, restore every path a `command` grader's argv names that the
+    fixture holds, from the fixture's template, committed from the case directory.
 
-    Raises IntegrityRefused (exit 2) when a restore cannot be done, so no grader runs. A
-    `{ fixture }` workspace, or a case whose graders do not read the clone, is graded as is.
+    Raises IntegrityRefused (exit 2) when a restore cannot be done, so no grader runs. A case
+    whose graders do not read the clone is graded as is.
     """
+    if case.record.workspace.fixture is not None:
+        rels, required = fixture_plan(case, clone.template, clone.commit, clone.exclude_paths)
+        written = restore_protected(clone, rels, required)
+        return Restored([RestoredPath(path=p, sha256=d) for p, d in written])
     inputs = _restore_inputs(cfg, case, source)
     if inputs is None:
         return Restored()
