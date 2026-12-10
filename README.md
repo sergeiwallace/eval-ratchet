@@ -73,7 +73,9 @@ list it in `[integrity] protected_paths`. Otherwise the baseline grades 0 of N a
 comparison measures adding the script. A trial can rewrite its clone's copy, so before grading
 the engine restores every protected path in the clone from the pinned commit and records each
 restored file's digest, as
-[docs/contracts.md](docs/contracts.md#41-where-a-check-script-lives) describes.
+[docs/contracts.md](docs/contracts.md#41-where-a-check-script-lives) describes. In a
+`{ fixture }` case, keep the check script inside the fixture: the engine restores every fixture
+file a `command` grader's argv names the same way, from the case directory.
 
 ## The four loops
 

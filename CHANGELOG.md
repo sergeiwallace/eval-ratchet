@@ -20,6 +20,17 @@
   with no blocking deterministic grader is still refused.
 - The contract and the template cases now say that a placeholder task-validity reviewer is a
   false admission; the template cases' reviewer is one, so re-admit them with a real reviewer.
+- Fixed: a `{ fixture }` workspace was graded with no restore, so an agent trial could rewrite
+  the check script a `command` grader runs and pass with it. Before any grader reads a fixture
+  workspace, the engine now restores every path a `command` grader's argv names that the fixture
+  holds, from the fixture as committed from the case directory, with the same no-follow restore
+  clones use, and records each restored file in `restored_paths`. An argv path the case
+  directory holds beside `case.toml` but not in the fixture refuses the run with exit 2. A
+  grader's argv that names a fixture file the trial is meant to change now grades the fixture's
+  copy of it. Clone workspaces are unchanged.
+- Fixed: a Python shim named in both a command case's argv and its `requires` was named twice in
+  the refusal. Each shim now appears once, keyed on its resolved path, under the first name that
+  found it.
 
 ## 0.2.2 (2026-12-09)
 

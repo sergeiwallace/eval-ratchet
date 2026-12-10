@@ -503,7 +503,7 @@ resolves inside the arm's own commit. The case set is not in that clone (it lies
 repository or `seal.exclude_paths` removes it), and `argv` has no form that names the case
 directory, so a script kept beside `case.toml` cannot be the grader for a `{ repo, commit }` or
 `@self` workspace. A `{ fixture }` workspace is copied from the case directory, so a script
-inside the fixture is already the same for both arms.
+inside the fixture is already the same for both arms; keep it there, not beside `case.toml`.
 
 For a `@self` workspace the check script must be the same file at both arms' commits. Land it on
 the baseline before the first round, as a bootstrap commit of its own, and list it in
@@ -551,7 +551,7 @@ Each result of a grader that reads the clone lists what was restored in `restore
 (`{path, sha256}`; for a link, the sha256 of its link text), so `verify --rerun` re-derives the
 same digests from the same commit. A grader declares `reads_clone = False` when it does not read
 the clone (`exit_code` does); a plugin that does not say is taken to read it. A case whose
-graders do not read the clone, and every `{ fixture }` workspace, is graded with no restore.
+graders do not read the clone is graded with no restore.
 
 A gone template, a path absent at the commit that a `command` grader's argv names under a
 protected path, a pinned symlink whose target the restore does not write, a pinned entry that is
@@ -567,9 +567,21 @@ shell string, never appears there; the engine does not infer a script's dependen
 author lists them in `protected_paths`. Read a pass with an entry there as one the trial could
 have reached.
 
-A `{ fixture }` workspace is not restored: a script inside the fixture is the same for both arms,
-but an agent trial can rewrite its copy before grading, so grade agent trials with a check
-script kept in a `@self` workspace's protected paths.
+A `{ fixture }` workspace is covered too, with no `protected_paths` entry. Its trusted source is
+the case directory: the engine commits the fixture tree into a sealed template once a run, and
+the case set lies outside every trial mount (the reach check refuses a trial that can read it).
+Before any grader reads the workspace, the engine restores, with the same restore and the same
+rules as above, every path a `command` grader's argv names (the same argv words) that the
+fixture holds, a directory with all its files, and lists each restored file in
+`restored_paths`. A file the trial rewrote, deleted or replaced with a link is put back, and no
+write follows a link the trial planted. An argv word naming a path the case directory holds
+beside `case.toml` but not in the fixture refuses the run (exit 2) before its first trial, and
+the restore refuses the trial the same way, because the grader would read whatever the trial
+left at that path. An argv word the case directory does not hold at all, a command name or a
+file the trial writes such as `out/report.txt`, is left as the trial left it. So a grader's
+argv must not name a fixture file the trial is meant to change: the restore would grade the
+fixture's copy. Name a check script instead, and have it run the trial's files.
+`unprotected_paths` stays empty for a fixture.
 
 ## 5. Records
 
