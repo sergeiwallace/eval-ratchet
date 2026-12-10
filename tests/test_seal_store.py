@@ -64,6 +64,7 @@ def run(cfg: Path, trials: int) -> tuple[int, str]:
     return result.exit_code, result.stdout.strip()
 
 
+@needs_bwrap
 def test_given_a_trial_that_changes_its_copy_when_later_trials_start_then_each_sees_only_the_pin(
     tmp_path: Path,
 ) -> None:
@@ -78,6 +79,7 @@ def test_given_a_trial_that_changes_its_copy_when_later_trials_start_then_each_s
     assert not any(d.exists() for d in dirs), "every copy is deleted after its trial"
 
 
+@needs_bwrap
 def test_given_excluded_paths_when_each_trial_copy_is_made_then_none_holds_them(
     tmp_path: Path,
 ) -> None:
@@ -89,6 +91,7 @@ def test_given_excluded_paths_when_each_trial_copy_is_made_then_none_holds_them(
     assert code == 0
 
 
+@needs_bwrap
 def test_given_several_trials_and_cases_when_run_then_each_commit_is_fetched_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -113,6 +116,7 @@ def test_given_several_trials_and_cases_when_run_then_each_commit_is_fetched_onc
     assert list((tmp_path / "scratch").iterdir()) == []
 
 
+@needs_bwrap
 def test_given_a_round_that_fails_mid_run_when_it_ends_then_the_template_is_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -224,6 +228,7 @@ spec = { equals = 0 }
 """
 
 
+@needs_bwrap
 def test_given_host_git_hooks_when_fixtures_and_templates_are_made_then_none_runs(
     tmp_path: Path, isolated_home: Path
 ) -> None:
@@ -293,6 +298,7 @@ spec = { equals = 0 }
 """
 
 
+@needs_bwrap
 def test_given_a_trial_that_locks_a_directory_in_its_copy_when_it_ends_then_the_copy_is_gone(
     tmp_path: Path,
 ) -> None:
@@ -320,6 +326,7 @@ def test_given_a_copy_that_cannot_be_deleted_when_the_trial_ends_then_the_round_
     assert f"could not delete {scratch}/w-" in error
 
 
+@needs_bwrap
 def test_given_two_runs_at_one_commit_when_executed_together_then_each_seals_its_own_template(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

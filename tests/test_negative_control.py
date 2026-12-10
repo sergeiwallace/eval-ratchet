@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from evalratchet.records import Comparison, PromotionRefused, require_promotable
+from tests.agents import needs_bwrap
 from tests.helpers import cli
 from tests.runs import Project, compare, compare_project, fixture_run, pair_key
 
@@ -20,6 +21,7 @@ def control_project(tmp_path: Path) -> Project:
     return Project(tmp_path, extra=CONTROL, cases=CASES, suite_extra='negative_control = "ctl"')
 
 
+@needs_bwrap
 def test_given_a_suite_with_a_negative_control_when_a_candidate_round_runs_then_the_control_suite_runs_on_the_same_commit(
     tmp_path: Path,
 ) -> None:
@@ -39,6 +41,7 @@ def test_given_a_suite_with_a_negative_control_when_a_candidate_round_runs_then_
     assert {r.comparability_key.harness_commit for r in p.store.read_records(control_id)} == {head}
 
 
+@needs_bwrap
 def test_given_a_regression_on_the_negative_control_when_compared_then_it_holds_then_reverts_the_candidate(
     tmp_path: Path,
 ) -> None:
@@ -108,6 +111,7 @@ def name_reduced(p: Project, value: str) -> None:
         fh.write(f'reduced = "{value}"\n')  # [ablation] is the config's last table
 
 
+@needs_bwrap
 def test_given_a_kept_candidate_with_two_clauses_when_compared_with_confirm_then_a_leave_one_out_run_per_clause_names_the_dead_one(
     tmp_path: Path,
 ) -> None:
@@ -137,6 +141,7 @@ def test_given_a_kept_candidate_with_two_clauses_when_compared_with_confirm_then
     assert again["ablation"] == data["ablation"]
 
 
+@needs_bwrap
 def test_given_a_keep_with_a_dead_clause_and_no_reduced_candidate_when_confirmed_then_it_is_provisional_never_promotable_and_the_report_names_what_is_missing(
     tmp_path: Path,
 ) -> None:
@@ -163,6 +168,7 @@ def test_given_a_keep_with_a_dead_clause_and_no_reduced_candidate_when_confirmed
     assert "`[ablation] reduced` names no candidate without the dead clauses" in text
 
 
+@needs_bwrap
 def test_given_a_named_reduced_candidate_when_it_keeps_against_the_same_baseline_and_negative_control_then_the_keep_is_final(
     tmp_path: Path,
 ) -> None:
@@ -194,6 +200,7 @@ def test_given_a_named_reduced_candidate_when_it_keeps_against_the_same_baseline
     assert (again["verdict"], again["reduction"]) == ("keep", reduction)
 
 
+@needs_bwrap
 def test_given_a_reduced_candidate_that_regresses_when_confirmed_then_the_keep_stays_provisional(
     tmp_path: Path,
 ) -> None:
@@ -212,6 +219,7 @@ def test_given_a_reduced_candidate_that_regresses_when_confirmed_then_the_keep_s
     assert "so `note` are not dead" in text
 
 
+@needs_bwrap
 def test_given_a_pinned_reduced_candidate_when_the_config_names_another_then_it_is_refused_and_nothing_launches(
     tmp_path: Path,
 ) -> None:
@@ -229,6 +237,7 @@ def test_given_a_pinned_reduced_candidate_when_the_config_names_another_then_it_
     assert set(p.store.run_ids()) == before
 
 
+@needs_bwrap
 def test_given_a_reduced_candidate_that_is_the_candidate_itself_when_confirmed_then_it_is_refused_and_nothing_launches(
     tmp_path: Path,
 ) -> None:
@@ -281,6 +290,7 @@ def test_given_fewer_than_two_clauses_or_a_held_verdict_when_compared_then_no_ab
     assert compare(cfg, "base", "cand")[1]["ablation"] is None
 
 
+@needs_bwrap
 def test_given_ablation_clauses_and_a_negative_control_when_a_keep_is_confirmed_then_only_the_candidate_suite_is_ablated(
     tmp_path: Path,
 ) -> None:

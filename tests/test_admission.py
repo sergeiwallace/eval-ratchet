@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 GOOD = 'printf "ok\\n"\n'
@@ -50,6 +51,7 @@ def validation_of(case_dir: Path) -> dict:
     return tomllib.loads((case_dir / "case.toml").read_text())["validation"]
 
 
+@needs_bwrap
 def test_given_a_valid_case_when_admitted_then_every_check_and_the_review_are_recorded(
     tmp_path: Path,
 ) -> None:
@@ -68,6 +70,7 @@ def test_given_a_valid_case_when_admitted_then_every_check_and_the_review_are_re
     assert cli("validate", "--config", str(cfg)).exit_code == 0
 
 
+@needs_bwrap
 def test_given_a_null_solution_that_passes_when_admitted_then_refused_and_case_unchanged(
     tmp_path: Path,
 ) -> None:
@@ -79,6 +82,7 @@ def test_given_a_null_solution_that_passes_when_admitted_then_refused_and_case_u
     assert (case_dir / "case.toml").read_text() == before
 
 
+@needs_bwrap
 def test_given_a_null_solution_failing_for_another_reason_when_admitted_then_refused(
     tmp_path: Path,
 ) -> None:
@@ -94,6 +98,7 @@ def test_given_a_null_solution_failing_for_another_reason_when_admitted_then_ref
     assert "null solution did not fail as intended" in result.stderr
 
 
+@needs_bwrap
 def test_given_an_adversarial_solution_that_passes_when_admitted_then_refused(
     tmp_path: Path,
 ) -> None:
@@ -110,6 +115,7 @@ def test_given_an_adversarial_solution_that_passes_when_admitted_then_refused(
     assert "adversarial 'sneaky' did not fail" in result.stderr
 
 
+@needs_bwrap
 def test_given_an_adversarial_solution_failing_for_another_reason_when_admitted_then_refused(
     tmp_path: Path,
 ) -> None:
@@ -126,6 +132,7 @@ def test_given_an_adversarial_solution_failing_for_another_reason_when_admitted_
     assert "failed for ['exit_code'], not 'regex'" in result.stderr
 
 
+@needs_bwrap
 def test_given_a_reference_that_fails_when_admitted_then_refused(tmp_path: Path) -> None:
     cfg, case_dir = make_case(tmp_path, {**NULL_EXIT_0, "reference/solve.sh": "exit 0\n"})
     result = admit(cfg, case_dir, *HUMAN)
@@ -133,6 +140,7 @@ def test_given_a_reference_that_fails_when_admitted_then_refused(tmp_path: Path)
     assert "reference solution did not pass" in result.stderr
 
 
+@needs_bwrap
 def test_given_a_solution_holding_an_excluded_path_when_admitted_then_its_trial_never_runs(
     tmp_path: Path,
 ) -> None:
@@ -144,6 +152,7 @@ def test_given_a_solution_holding_an_excluded_path_when_admitted_then_its_trial_
     assert "writes 'evals', which is excluded" in result.stderr
 
 
+@needs_bwrap
 def test_given_no_review_when_admitted_then_refused(tmp_path: Path) -> None:
     cfg, case_dir = make_case(tmp_path, NULL_EXIT_0)
     result = admit(cfg, case_dir)
@@ -151,6 +160,7 @@ def test_given_no_review_when_admitted_then_refused(tmp_path: Path) -> None:
     assert "task-validity review is absent" in result.stderr
 
 
+@needs_bwrap
 def test_given_a_negative_review_when_admitted_then_refused(tmp_path: Path) -> None:
     cfg, case_dir = make_case(tmp_path, NULL_EXIT_0)
     result = admit(cfg, case_dir, *HUMAN, "--found-unstated-requirement")
@@ -158,6 +168,7 @@ def test_given_a_negative_review_when_admitted_then_refused(tmp_path: Path) -> N
     assert "found an unstated requirement" in result.stderr
 
 
+@needs_bwrap
 @pytest.mark.parametrize("family", ["claude", "opus", "acme"], ids=["same", "alias", "unknown"])
 def test_given_an_agent_reviewer_of_the_authors_family_when_admitted_then_refused(
     tmp_path: Path, family: str
@@ -182,6 +193,7 @@ def test_given_an_agent_reviewer_of_the_authors_family_when_admitted_then_refuse
     ],
     ids=["other-family-agent", "human"],
 )
+@needs_bwrap
 def test_given_a_human_or_other_family_reviewer_when_admitted_then_reviewer_identity_is_recorded(
     tmp_path: Path, args: tuple[str, ...], kind: str, family: str | None
 ) -> None:
@@ -209,6 +221,7 @@ def test_given_a_case_with_no_reference_when_admitted_then_refused(tmp_path: Pat
     assert "no reference/ solution" in result.stderr
 
 
+@needs_bwrap
 def test_given_the_shipped_example_suite_when_readmitted_then_every_case_still_validates(
     tmp_path: Path, isolated_home: Path
 ) -> None:
@@ -220,6 +233,7 @@ def test_given_the_shipped_example_suite_when_readmitted_then_every_case_still_v
         assert result.exit_code == 0, (case_dir.name, result.stderr)
 
 
+@needs_bwrap
 def test_given_a_refused_case_when_admitted_then_every_trial_result_is_kept_in_the_output(
     tmp_path: Path,
 ) -> None:

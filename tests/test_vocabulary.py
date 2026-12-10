@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.conftest import make_repo
 from tests.helpers import cli, write_case, write_config
 
@@ -74,6 +75,7 @@ def test_given_a_listed_word_in_trial_visible_material_when_admitted_then_exit_2
 @pytest.mark.parametrize(
     "text", ["latest", "contest", "attestation", "Protester", "testé", "testd", "testr"]
 )
+@needs_bwrap
 def test_given_a_word_that_only_contains_a_listed_word_when_admitted_then_it_is_allowed(
     tmp_path: Path, text: str
 ) -> None:
@@ -105,6 +107,7 @@ def test_given_a_listed_word_as_a_token_or_inflection_when_admitted_then_exit_2_
     assert f"word 'test' in {where}" in result.stderr
 
 
+@needs_bwrap
 def test_given_a_vocabulary_word_of_two_tokens_when_admitted_then_only_the_tokens_in_a_row_hit(
     tmp_path: Path,
 ) -> None:
@@ -118,6 +121,7 @@ def test_given_a_vocabulary_word_of_two_tokens_when_admitted_then_only_the_token
     assert miss.exit_code == 0, miss.stderr
 
 
+@needs_bwrap
 def test_given_an_exempted_word_when_admitted_then_it_is_allowed(tmp_path: Path) -> None:
     body = 'prompt = "bash solve.sh  # test run"\nvocabulary_exempt = ["test"]\n'
     result = admit_case(tmp_path, body)
@@ -153,6 +157,7 @@ def test_given_a_scratch_root_with_a_listed_word_when_admitted_then_the_working_
     assert "word 'eval' in the working directory" in refused.stderr
 
 
+@needs_bwrap
 def test_given_a_self_workspace_when_admitted_then_clone_contents_are_not_checked(
     tmp_path: Path,
 ) -> None:
@@ -173,6 +178,7 @@ def test_given_a_self_workspace_when_admitted_then_clone_contents_are_not_checke
     assert result.exit_code == 0, result.stderr
 
 
+@needs_bwrap
 def test_given_a_trial_when_it_runs_then_its_directory_and_history_carry_neutral_names(
     tmp_path: Path,
 ) -> None:

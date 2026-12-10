@@ -12,6 +12,7 @@ import pytest
 
 from evalratchet import load_config, run_suite
 from evalratchet.budget import Ledger
+from tests.agents import needs_bwrap
 from tests.helpers import cli, cli_json
 from tests.judging import CALL_USD, POINTWISE, JudgedProject
 
@@ -22,6 +23,7 @@ def ledger_entries(project: JudgedProject, run_id: str) -> list[tuple[str, float
     return [(e.state, e.reserved_usd) for e in ledger.entries]
 
 
+@needs_bwrap
 def test_given_a_pairwise_judge_when_a_trial_is_graded_then_it_runs_both_orders_with_authorship_hidden(
     tmp_path: Path,
 ) -> None:
@@ -48,6 +50,7 @@ def test_given_a_pairwise_judge_when_a_trial_is_graded_then_it_runs_both_orders_
     assert ledger_entries(project, run_id) == [("settled", CALL_USD), ("settled", CALL_USD)]
 
 
+@needs_bwrap
 def test_given_orders_that_disagree_when_graded_then_the_result_is_indeterminate_advisory_and_not_retried(
     tmp_path: Path,
 ) -> None:
@@ -63,6 +66,7 @@ def test_given_orders_that_disagree_when_graded_then_the_result_is_indeterminate
     assert record.outcome == "pass"
 
 
+@needs_bwrap
 def test_given_agreeing_orders_when_no_policy_is_approved_then_their_verdict_stands_and_stays_advisory(
     tmp_path: Path,
 ) -> None:
@@ -80,6 +84,7 @@ def test_given_agreeing_orders_when_no_policy_is_approved_then_their_verdict_sta
     [("claude", "claude"), ("gpt", "codex"), ("openai", "gpt-5"), ("acme", "claude")],
     ids=["same-name", "alias", "versioned-alias", "unknown-judge-family"],
 )
+@needs_bwrap
 def test_given_a_judge_of_the_authors_family_when_it_grades_then_the_verdict_is_marked_same_family_and_advisory(
     tmp_path: Path, family: str, author: str
 ) -> None:
@@ -92,6 +97,7 @@ def test_given_a_judge_of_the_authors_family_when_it_grades_then_the_verdict_is_
     assert "same-family" in results[-1]["detail"]
 
 
+@needs_bwrap
 def test_given_a_judge_of_another_family_when_it_grades_then_the_verdict_is_not_marked_same_family(
     tmp_path: Path,
 ) -> None:
@@ -108,6 +114,7 @@ def test_given_a_judge_of_another_family_when_it_grades_then_the_verdict_is_not_
     assert len(project.prompts()) == 1
 
 
+@needs_bwrap
 def test_given_a_family_added_by_config_aliases_when_it_judges_another_family_then_it_is_not_same_family(
     tmp_path: Path,
 ) -> None:
@@ -131,6 +138,7 @@ def test_given_an_alias_naming_two_families_when_the_config_loads_then_it_is_ref
     assert "family alias 'gpt' names both openai and acme" in data["error"]
 
 
+@needs_bwrap
 def test_given_a_judge_call_past_the_hard_limit_when_graded_then_the_round_is_refused_before_the_call(
     tmp_path: Path,
 ) -> None:
@@ -144,6 +152,7 @@ def test_given_a_judge_call_past_the_hard_limit_when_graded_then_the_round_is_re
     assert [state for state, _ in ledger_entries(project, run_id)] == ["refused"]
 
 
+@needs_bwrap
 def test_given_a_judge_that_reports_no_cost_when_graded_then_the_round_fails_on_unresolved_usage(
     tmp_path: Path,
 ) -> None:

@@ -8,6 +8,7 @@ import pytest
 from evalratchet import __version__
 from evalratchet.records import KEY_FIELDS
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 PROMPT_MARKER = "PROMPT-MARKER-DO-NOT-LOG"
@@ -35,6 +36,7 @@ def test_given_the_cli_when_version_is_asked_then_it_prints_the_version_and_exit
     assert result.stdout.strip() == f"evalratchet {__version__}"
 
 
+@needs_bwrap
 def test_given_an_empty_directory_when_init_then_validate_run_report_and_verify_succeed(
     tmp_path: Path, isolated_home: Path
 ) -> None:
@@ -58,6 +60,7 @@ def test_given_an_existing_config_when_init_then_refused_with_exit_2(tmp_path: P
     assert cli("init", str(tmp_path)).exit_code == 2
 
 
+@needs_bwrap
 def test_given_k_trials_when_a_suite_runs_then_one_record_per_case_per_trial_and_one_membership(
     tmp_path: Path,
 ) -> None:
@@ -75,6 +78,7 @@ def test_given_k_trials_when_a_suite_runs_then_one_record_per_case_per_trial_and
     assert sorted(r.dependence.order_index for r in records) == list(range(6))
 
 
+@needs_bwrap
 def test_given_a_run_when_records_are_read_then_the_comparability_key_is_fully_populated(
     tmp_path: Path,
 ) -> None:
@@ -105,6 +109,7 @@ def test_given_a_run_when_records_are_read_then_the_comparability_key_is_fully_p
     )
 
 
+@needs_bwrap
 def test_given_a_failing_case_when_run_then_exit_5_and_the_run_id_is_still_printed(
     tmp_path: Path,
 ) -> None:
@@ -131,6 +136,7 @@ def test_given_a_bad_run_request_when_run_then_refused_with_exit_2(
     assert message in result.stderr
 
 
+@needs_bwrap
 def test_given_a_tampered_record_when_verified_then_exit_2(tmp_path: Path) -> None:
     cfg = project(tmp_path, ("a", PASSING))
     run_id = cli("run", "--suite", "s", "--config", str(cfg)).stdout.strip()
@@ -141,6 +147,7 @@ def test_given_a_tampered_record_when_verified_then_exit_2(tmp_path: Path) -> No
     assert "payload digest changed" in json.loads(result.stdout)["error"]
 
 
+@needs_bwrap
 def test_given_a_run_when_it_completes_then_each_trial_leaves_one_log_event_with_bound_ids(
     tmp_path: Path,
 ) -> None:
@@ -159,6 +166,7 @@ def test_given_a_run_when_it_completes_then_each_trial_leaves_one_log_event_with
     assert PROMPT_MARKER not in log_file.read_text() + result.stderr
 
 
+@needs_bwrap
 def test_given_console_log_format_when_run_then_stderr_is_not_json(tmp_path: Path) -> None:
     cfg = project(tmp_path, ("a", PASSING), extra='\n[logging]\nformat = "console"\n')
     result = cli("run", "--suite", "s", "--config", str(cfg))

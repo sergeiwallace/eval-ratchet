@@ -15,6 +15,7 @@ from evalratchet.bounds import (
     zero_failure_bound,
 )
 from evalratchet.records import RoundRecord
+from tests.agents import needs_bwrap
 from tests.factories import round_fields
 from tests.helpers import cli, write_case, write_config
 
@@ -110,6 +111,7 @@ def test_given_a_report_entry_without_its_bound_when_checked_then_the_check_fail
         check_report([{**entry, "label": "correlated", "failure_rate_upper_bound": None}])
 
 
+@needs_bwrap
 def test_given_a_completed_run_when_reported_then_every_case_states_its_bound(
     tmp_path: Path,
 ) -> None:

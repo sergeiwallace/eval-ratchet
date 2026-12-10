@@ -13,6 +13,7 @@ import pytest
 
 from evalratchet import __version__
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 needs_inspect = pytest.mark.skipif(
@@ -56,6 +57,7 @@ def run(cfg: Path, trials: int) -> tuple[int, dict[str, Any]]:
     return result.exit_code, json.loads(result.stdout)
 
 
+@needs_bwrap
 @needs_inspect
 def test_given_an_inspect_task_when_a_suite_runs_k_trials_then_one_launch_scores_each_epoch_as_a_trial(
     tmp_path: Path,
@@ -86,6 +88,7 @@ def test_given_an_inspect_task_when_a_suite_runs_k_trials_then_one_launch_scores
     assert entry["label"] == "correlated"
 
 
+@needs_bwrap
 @needs_inspect
 def test_given_a_target_the_model_misses_when_run_then_every_trial_fails_with_exit_5(
     tmp_path: Path,
@@ -95,6 +98,7 @@ def test_given_a_target_the_model_misses_when_run_then_every_trial_fails_with_ex
     assert data["totals"] == {"pass": 0, "fail": 2, "error": 0}
 
 
+@needs_bwrap
 @needs_inspect
 def test_given_a_task_with_two_samples_and_no_sample_id_when_run_then_the_trials_error(
     tmp_path: Path,
@@ -116,6 +120,7 @@ def test_given_no_inspect_extra_when_an_inspect_case_runs_then_exit_2_names_the_
     assert "uv tool install 'evalratchet[inspect]'" in data["error"]
 
 
+@needs_bwrap
 @needs_inspect
 def test_given_an_inspect_launcher_in_a_home_level_bin_when_run_then_its_interpreter_loads_and_the_parent_stays_unmounted(
     tmp_path: Path,

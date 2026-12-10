@@ -16,6 +16,7 @@ from typing import Any
 from evalratchet import load_config
 from evalratchet.judges import blocking_refusals
 from evalratchet.records import JudgeCalibration
+from tests.agents import needs_bwrap
 from tests.helpers import cli_json, write_case
 from tests.judging import DECISION, PAIRWISE, JudgedProject, judge_case
 
@@ -87,6 +88,7 @@ def counted(p: JudgedProject) -> tuple[int, dict[str, Any], str]:
     return code, p.judge_results(run_id)[-1], record.outcome
 
 
+@needs_bwrap
 def test_given_an_approved_policy_and_a_calibration_that_meets_it_when_the_judge_fails_a_trial_then_its_verdict_blocks(
     tmp_path: Path,
 ) -> None:
@@ -98,6 +100,7 @@ def test_given_an_approved_policy_and_a_calibration_that_meets_it_when_the_judge
     assert (code, outcome) == (5, "fail")
 
 
+@needs_bwrap
 def test_given_no_approved_policy_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -108,6 +111,7 @@ def test_given_no_approved_policy_when_the_judge_fails_a_trial_then_it_is_refuse
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_no_calibration_on_the_current_label_set_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -121,6 +125,7 @@ def test_given_no_calibration_on_the_current_label_set_when_the_judge_fails_a_tr
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_a_changed_judge_prompt_when_the_judge_fails_a_trial_then_the_new_judge_id_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -132,6 +137,7 @@ def test_given_a_changed_judge_prompt_when_the_judge_fails_a_trial_then_the_new_
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_a_calibration_below_the_policy_floors_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -142,6 +148,7 @@ def test_given_a_calibration_below_the_policy_floors_when_the_judge_fails_a_tria
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_a_calibration_one_second_past_the_policy_age_when_checked_then_it_is_revoked_and_at_the_age_it_is_not(
     tmp_path: Path,
 ) -> None:
@@ -155,6 +162,7 @@ def test_given_a_calibration_one_second_past_the_policy_age_when_checked_then_it
     assert "30.00 days old; the policy revokes it after 30" in late
 
 
+@needs_bwrap
 def test_given_a_calibrated_judge_of_the_authors_family_when_it_fails_a_trial_then_it_stays_advisory(
     tmp_path: Path,
 ) -> None:
@@ -164,6 +172,7 @@ def test_given_a_calibrated_judge_of_the_authors_family_when_it_fails_a_trial_th
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_a_calibrated_judge_whose_orders_disagree_when_graded_then_the_indeterminate_result_does_not_block(
     tmp_path: Path,
 ) -> None:
@@ -186,6 +195,7 @@ def test_given_a_policy_ref_without_floors_or_not_naming_a_decision_when_loaded_
         assert message in data["error"]
 
 
+@needs_bwrap
 def test_given_a_policy_nobody_approved_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -198,6 +208,7 @@ def test_given_a_policy_nobody_approved_when_the_judge_fails_a_trial_then_it_is_
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_an_approval_by_someone_not_a_listed_human_when_recorded_then_it_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -209,6 +220,7 @@ def test_given_an_approval_by_someone_not_a_listed_human_when_recorded_then_it_i
     assert not (p.records / "policies").exists()
 
 
+@needs_bwrap
 def test_given_an_approved_policy_whose_floors_were_lowered_after_approval_when_the_judge_fails_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -221,6 +233,7 @@ def test_given_an_approved_policy_whose_floors_were_lowered_after_approval_when_
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_an_approval_whose_approver_was_delisted_when_the_judge_fails_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -234,6 +247,7 @@ def test_given_an_approval_whose_approver_was_delisted_when_the_judge_fails_then
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_perfect_verdicts_from_a_file_when_calibrated_then_nothing_is_stored_and_the_judge_cannot_block(
     tmp_path: Path,
 ) -> None:
@@ -264,6 +278,7 @@ def test_given_perfect_verdicts_from_a_file_when_calibrated_then_nothing_is_stor
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_a_stored_calibration_edited_after_signing_when_the_judge_fails_a_trial_then_it_is_refused_blocking(
     tmp_path: Path,
 ) -> None:
@@ -278,6 +293,7 @@ def test_given_a_stored_calibration_edited_after_signing_when_the_judge_fails_a_
     assert (code, outcome) == (0, "pass")
 
 
+@needs_bwrap
 def test_given_a_run_whose_records_were_edited_when_calibrated_from_it_then_it_is_refused(
     tmp_path: Path,
 ) -> None:

@@ -7,6 +7,7 @@ import pytest
 
 from evalratchet.records import KEY_FIELDS
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 PASS = 'prompt = "true"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'
@@ -23,6 +24,7 @@ def run(tmp_path: Path, *cases: tuple[str, str], extra: str = "", trials: int = 
     return result, data["run"], Store(tmp_path / "rec").read_records(data["run"]["run_id"])
 
 
+@needs_bwrap
 def test_given_a_command_run_when_recorded_then_wall_seconds_is_set_and_cost_is_null(
     tmp_path: Path,
 ) -> None:
@@ -34,6 +36,7 @@ def test_given_a_command_run_when_recorded_then_wall_seconds_is_set_and_cost_is_
     assert not {"wall_seconds", "cost_usd", "admission"} & set(KEY_FIELDS)
 
 
+@needs_bwrap
 def test_given_an_admission_command_when_recorded_then_each_trial_carries_its_own_reading(
     tmp_path: Path,
 ) -> None:
@@ -57,6 +60,7 @@ def test_given_a_refusing_admission_command_when_recorded_then_its_reading_is_ke
     assert (records[0].admission.exit_code, records[0].admission.output) == (7, "busy\n")
 
 
+@needs_bwrap
 def test_given_solved_and_unsolved_cases_when_a_run_completes_then_per_solved_case_rates_are_set(
     tmp_path: Path,
 ) -> None:
@@ -67,6 +71,7 @@ def test_given_solved_and_unsolved_cases_when_a_run_completes_then_per_solved_ca
     assert suite_run["wall_seconds_per_solved_case"] == pytest.approx(total)
 
 
+@needs_bwrap
 def test_given_no_solved_case_when_a_run_completes_then_per_solved_case_rates_are_null(
     tmp_path: Path,
 ) -> None:

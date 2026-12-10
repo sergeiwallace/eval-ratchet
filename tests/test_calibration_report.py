@@ -16,6 +16,7 @@ import pytest
 from evalratchet import calibrate_judge, load_config
 from evalratchet.records import JudgeCalibration
 from evalratchet.store import Store
+from tests.agents import needs_bwrap
 from tests.helpers import cli, cli_json, write_config
 from tests.judging import JudgedProject
 from tests.runs import compare, compare_project, fixture_run, pair_key
@@ -154,6 +155,7 @@ def test_given_a_round_that_was_not_reverted_when_reviewed_then_it_is_refused(
     assert "only a revert is reviewed" in data["error"]
 
 
+@needs_bwrap
 def test_given_a_recorded_pairwise_judgement_when_calibrated_from_its_run_then_the_pair_counts_once(
     tmp_path: Path,
 ) -> None:

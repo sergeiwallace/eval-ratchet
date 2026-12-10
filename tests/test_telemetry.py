@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from evalratchet import load_config, run_suite, telemetry, verify_run
+from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
 needs_otel = pytest.mark.skipif(
@@ -79,6 +80,7 @@ def collector() -> Iterator[tuple[str, list[tuple[str, bytes]]]]:
     server.server_close()
 
 
+@needs_bwrap
 @needs_otel
 def test_given_an_unreachable_endpoint_when_run_then_the_run_completes_and_logs_one_warning(
     tmp_path: Path,
@@ -91,6 +93,7 @@ def test_given_an_unreachable_endpoint_when_run_then_the_run_completes_and_logs_
     assert result.stdout.strip().startswith("t-s-")
 
 
+@needs_bwrap
 @needs_otel
 def test_given_a_collector_when_run_then_it_receives_the_contract_spans_and_no_prompt(
     tmp_path: Path, collector: tuple[str, list[tuple[str, bytes]]]
@@ -137,6 +140,7 @@ def test_given_an_endpoint_without_the_otel_extra_when_run_then_exit_2_names_the
     assert "uv tool install 'evalratchet[otel]'" in result.stderr
 
 
+@needs_bwrap
 @needs_otel
 def test_given_an_sdk_provider_when_a_suite_runs_then_run_trial_and_grade_spans_are_created(
     tmp_path: Path,
