@@ -1,5 +1,5 @@
 [project]
-name = "evalratchet"
+name = "eval-ratchet"
 dynamic = ["version"]
 description = "Config-driven eval engine that keeps a coding-agent harness change only when no reliable case got worse."
 readme = "README.md"
@@ -36,24 +36,24 @@ traces = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/sergeiwallace/evalratchet"
-Issues = "https://github.com/sergeiwallace/evalratchet/issues"
+Homepage = "https://github.com/sergeiwallace/eval-ratchet"
+Issues = "https://github.com/sergeiwallace/eval-ratchet/issues"
 
 [project.scripts]
-evalratchet = "evalratchet.cli:main"
+eval-ratchet = "eval_ratchet.cli:main"
 
-[project.entry-points."evalratchet.runners"]
-command = "evalratchet.runners.command:CommandRunner"
-claude-cli = "evalratchet.runners.claude_cli:ClaudeCliRunner"
-claude-plugin = "evalratchet.runners.claude_plugin:ClaudePluginRunner"
-inspect = "evalratchet.runners.inspect_task:InspectRunner"
+[project.entry-points."eval_ratchet.runners"]
+command = "eval_ratchet.runners.command:CommandRunner"
+claude-cli = "eval_ratchet.runners.claude_cli:ClaudeCliRunner"
+claude-plugin = "eval_ratchet.runners.claude_plugin:ClaudePluginRunner"
+inspect = "eval_ratchet.runners.inspect_task:InspectRunner"
 
-[project.entry-points."evalratchet.graders"]
-exit_code = "evalratchet.graders.deterministic:ExitCodeGrader"
-command = "evalratchet.graders.deterministic:CommandGrader"
-file_exists = "evalratchet.graders.deterministic:FileExistsGrader"
-regex = "evalratchet.graders.deterministic:RegexGrader"
-llm = "evalratchet.judges:JudgeGrader"
+[project.entry-points."eval_ratchet.graders"]
+exit_code = "eval_ratchet.graders.deterministic:ExitCodeGrader"
+command = "eval_ratchet.graders.deterministic:CommandGrader"
+file_exists = "eval_ratchet.graders.deterministic:FileExistsGrader"
+regex = "eval_ratchet.graders.deterministic:RegexGrader"
+llm = "eval_ratchet.judges:JudgeGrader"
 
 [dependency-groups]
 dev = [
@@ -67,10 +67,10 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
-path = "src/evalratchet/__init__.py"
+path = "src/eval_ratchet/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/evalratchet"]
+packages = ["src/eval_ratchet"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "scripts", "docs", "README.md", "LICENSE", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md"]

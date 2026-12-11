@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "evalratchet": {
-      "command": "evalratchet",
+    "eval-ratchet": {
+      "command": "eval-ratchet",
       "args": ["mcp"]
     }
   }

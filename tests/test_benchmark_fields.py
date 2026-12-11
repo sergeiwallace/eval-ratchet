@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet.records import KEY_FIELDS
-from evalratchet.store import Store
+from eval_ratchet.records import KEY_FIELDS
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 

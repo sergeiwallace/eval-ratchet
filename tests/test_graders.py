@@ -11,13 +11,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from evalratchet.graders.deterministic import (
+from eval_ratchet.graders.deterministic import (
     CommandGrader,
     ExitCodeGrader,
     FileExistsGrader,
     RegexGrader,
 )
-from evalratchet.protocols import TrialResult, TrialWorkspace
+from eval_ratchet.protocols import TrialResult, TrialWorkspace
 
 NOW = datetime.now(UTC)
 

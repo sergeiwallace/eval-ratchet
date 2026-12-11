@@ -6,10 +6,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from evalratchet.compare import arms_key, load_arm
-from evalratchet.engine import normalized_key, solved_rates
-from evalratchet.records import SuiteRun
-from evalratchet.store import Store
+from eval_ratchet.compare import arms_key, load_arm
+from eval_ratchet.engine import normalized_key, solved_rates
+from eval_ratchet.records import SuiteRun
+from eval_ratchet.store import Store
 from tests.conftest import git, make_repo
 from tests.factories import DIGEST, NOW, key, round_fields
 from tests.helpers import cli_json, write_case, write_config

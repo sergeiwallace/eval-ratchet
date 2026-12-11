@@ -1,4 +1,4 @@
-"""The budget ledger (design T-1.4), driven through `evalratchet run` and `evalratchet admit`."""
+"""The budget ledger (design T-1.4), driven through `eval-ratchet run` and `eval-ratchet admit`."""
 
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from typing import Any
 
 import pytest
 
-from evalratchet import plugins
-from evalratchet.budget import Ledger
-from evalratchet.config import Budget
-from evalratchet.errors import BudgetExceeded, BudgetRefused
-from evalratchet.protocols import RunnerIdentity, TrialResult
-from evalratchet.records import BudgetLedger
-from evalratchet.store import Store
+from eval_ratchet import plugins
+from eval_ratchet.budget import Ledger
+from eval_ratchet.config import Budget
+from eval_ratchet.errors import BudgetExceeded, BudgetRefused
+from eval_ratchet.protocols import RunnerIdentity, TrialResult
+from eval_ratchet.records import BudgetLedger
+from eval_ratchet.store import Store
 from tests.helpers import cli, write_case, write_config
 
 CASE = 'prompt = "go"\n[[graders]]\ntype = "exit_code"\nspec = { equals = 0 }\n'

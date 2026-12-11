@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import judge_id, load_config
-from evalratchet.judges import invocation
+from eval_ratchet import judge_id, load_config
+from eval_ratchet.judges import invocation
 from tests.helpers import cli_json, write_config
 from tests.judging import FAKE, PROMPT, budget_table, judge_table
 
@@ -83,7 +83,7 @@ def test_given_the_python_api_when_a_judge_id_is_computed_then_it_matches_the_co
     tmp_path: Path,
 ) -> None:
     configured = judge_id_of(tmp_path)
-    cfg = load_config(tmp_path / "p" / "evalratchet.toml")
+    cfg = load_config(tmp_path / "p" / "eval-ratchet.toml")
     call = invocation(cfg.judge("reviewer"))
     assert call["argv"] == [sys.executable, str(FAKE)]
     assert set(call["files"]) == {sys.executable, str(FAKE)}

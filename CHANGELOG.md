@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-11)
+
+Breaking changes, before 1.0:
+
+- Renamed: the project is now eval-ratchet. The repository is `sergeiwallace/eval-ratchet`, the
+  distribution and the CLI are `eval-ratchet`, and the import is `eval_ratchet`. The config file
+  is `eval-ratchet.toml`, the init template's records directory is
+  `~/.local/state/eval-ratchet/<project>`, the entry-point groups are `eval_ratchet.runners` and
+  `eval_ratchet.graders`, the base error is `EvalRatchetError`, and the MCP server, the plugin
+  skill and the OTLP service name are `eval-ratchet`. The release files are `eval_ratchet-<version>-py3-none-any.whl` and
+  `eval_ratchet-<version>.tar.gz`. Nothing reads the old names: rename a repository's
+  `evalratchet.toml`, move its records directory and reinstall the tool. The record signature
+  domain is unchanged, so records written by 0.2.x still verify.
+
 ## 0.2.4 (2026-12-10)
 
 Changes:

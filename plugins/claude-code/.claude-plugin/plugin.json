@@ -1,14 +1,14 @@
 {
-  "name": "evalratchet",
-  "displayName": "evalratchet",
-  "version": "0.2.4",
-  "description": "Validate eval suites, run them, read their reports and verify their hash-chained records with evalratchet.",
+  "name": "eval-ratchet",
+  "displayName": "eval-ratchet",
+  "version": "0.3.0",
+  "description": "Validate eval suites, run them, read their reports and verify their hash-chained records with eval-ratchet.",
   "author": {
-    "name": "evalratchet contributors",
-    "url": "https://github.com/sergeiwallace/evalratchet"
+    "name": "eval-ratchet contributors",
+    "url": "https://github.com/sergeiwallace/eval-ratchet"
   },
-  "homepage": "https://github.com/sergeiwallace/evalratchet",
-  "repository": "https://github.com/sergeiwallace/evalratchet",
+  "homepage": "https://github.com/sergeiwallace/eval-ratchet",
+  "repository": "https://github.com/sergeiwallace/eval-ratchet",
   "license": "Apache-2.0",
   "keywords": ["evals", "agents", "harness", "mcp"]
 }

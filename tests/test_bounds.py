@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet.bounds import (
+from eval_ratchet.bounds import (
     ReportCheckFailed,
     case_bound,
     check_report,
@@ -14,7 +14,7 @@ from evalratchet.bounds import (
     failure_rate_upper_bound,
     zero_failure_bound,
 )
-from evalratchet.records import RoundRecord
+from eval_ratchet.records import RoundRecord
 from tests.agents import needs_bwrap
 from tests.factories import round_fields
 from tests.helpers import cli, write_case, write_config

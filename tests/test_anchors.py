@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import anchors
-from evalratchet.graders.deterministic import ExitCodeGrader
-from evalratchet.records import GraderResult
-from evalratchet.store import Store
+from eval_ratchet import anchors
+from eval_ratchet.graders.deterministic import ExitCodeGrader
+from eval_ratchet.records import GraderResult
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli, cli_json, write_case, write_config
 

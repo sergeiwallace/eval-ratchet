@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from evalratchet import load_label_set
-from evalratchet.calibrate import load_observations, score
-from evalratchet.errors import ConfigError
+from eval_ratchet import load_label_set
+from eval_ratchet.calibrate import load_observations, score
+from eval_ratchet.errors import ConfigError
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "calibration"
 JUDGE = "judge-0123456789abcdef"

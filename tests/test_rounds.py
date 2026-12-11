@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from evalratchet import load_config, mark_useful, useful_rounds
+from eval_ratchet import load_config, mark_useful, useful_rounds
 from tests.helpers import cli, cli_json
 from tests.runs import compare, compare_project, fixture_run, pair_key
 

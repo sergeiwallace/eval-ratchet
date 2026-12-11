@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from evalratchet.errors import EnvironmentRefused
-from evalratchet.records import BudgetLedger, RoundRecord
-from evalratchet.sandbox import bwrap
-from evalratchet.store import Store
+from eval_ratchet.errors import EnvironmentRefused
+from eval_ratchet.records import BudgetLedger, RoundRecord
+from eval_ratchet.sandbox import bwrap
+from eval_ratchet.store import Store
 from tests.helpers import cli, write_case, write_config
 
 FAKE = Path(__file__).resolve().parent / "fakes" / "claude.py"

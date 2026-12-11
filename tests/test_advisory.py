@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet.records import RoundRecord
-from evalratchet.store import Store
+from eval_ratchet.records import RoundRecord
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 from tests.runs import compare, fixture_run
@@ -225,7 +225,7 @@ def test_given_an_advisory_suite_wired_to_a_keep_or_revert_when_the_config_loads
 ) -> None:
     root = tmp_path / "p"
     root.mkdir()
-    cfg = root / "evalratchet.toml"
+    cfg = root / "eval-ratchet.toml"
     cfg.write_text(
         textwrap.dedent(
             f"""
