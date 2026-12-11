@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import compare_runs, load_config
-from evalratchet.compare import improvement_confirmed, regression_confirmed
-from evalratchet.errors import ConfirmationCapReached
-from evalratchet.records import Comparison, PromotionRefused, require_promotable
-from evalratchet.store import Store
+from eval_ratchet import compare_runs, load_config
+from eval_ratchet.compare import improvement_confirmed, regression_confirmed
+from eval_ratchet.errors import ConfirmationCapReached
+from eval_ratchet.records import Comparison, PromotionRefused, require_promotable
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli
 from tests.runs import Project, compare, compare_project, fixture_run, pair_key
@@ -348,7 +348,7 @@ def test_given_a_held_pair_with_its_cap_used_when_the_candidate_is_rerun_on_the_
     assert "allows 1 attempt(s)" in data["error"]
 
 
-def test_given_a_comparison_an_older_evalratchet_wrote_when_reported_or_counted_then_it_is_refused(
+def test_given_a_comparison_an_older_eval_ratchet_wrote_when_reported_or_counted_then_it_is_refused(
     tmp_path: Path,
 ) -> None:
     cfg, store = held(tmp_path)
@@ -361,7 +361,7 @@ def test_given_a_comparison_an_older_evalratchet_wrote_when_reported_or_counted_
 
     result = cli("report", "--compare", "base__cand", "--config", str(cfg))
     assert result.exit_code == 2
-    assert "does not load as a comparison of this evalratchet" in result.stderr
+    assert "does not load as a comparison of this eval-ratchet" in result.stderr
     result = cli("rounds", "--config", str(cfg))
     assert result.exit_code == 2
     assert "base__cand.json does not load" in result.stderr

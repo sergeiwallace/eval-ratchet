@@ -1,4 +1,4 @@
-"""The `claude-plugin` runner, driven through `evalratchet run` with a fake `claude` on PATH."""
+"""The `claude-plugin` runner, driven through `eval-ratchet run` with a fake `claude` on PATH."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from evalratchet import plugins
-from evalratchet.store import Store
+from eval_ratchet import plugins
+from eval_ratchet.store import Store
 from tests.agents import (
     artifacts,
     install_fake,

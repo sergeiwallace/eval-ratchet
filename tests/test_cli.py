@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import __version__
-from evalratchet.records import KEY_FIELDS
-from evalratchet.store import Store
+from eval_ratchet import __version__
+from eval_ratchet.records import KEY_FIELDS
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
@@ -33,7 +33,7 @@ def project(tmp_path: Path, *cases: tuple[str, str], extra: str = "") -> Path:
 def test_given_the_cli_when_version_is_asked_then_it_prints_the_version_and_exits_0() -> None:
     result = cli("--version")
     assert result.exit_code == 0
-    assert result.stdout.strip() == f"evalratchet {__version__}"
+    assert result.stdout.strip() == f"eval-ratchet {__version__}"
 
 
 @needs_bwrap
@@ -43,20 +43,20 @@ def test_given_an_empty_directory_when_init_then_validate_run_report_and_verify_
     work = tmp_path / "empty"
     work.mkdir()
     assert cli("init", str(work)).exit_code == 0
-    cfg = str(work / "evalratchet.toml")
+    cfg = str(work / "eval-ratchet.toml")
     assert cli("validate", "--config", cfg).exit_code == 0
     run = cli("run", "--suite", "example", "--config", cfg)
     assert run.exit_code == 0, run.stderr
     run_id = run.stdout.strip()
     assert run_id.startswith("example-example-")
-    assert (isolated_home / ".local/state/evalratchet/example/runs" / run_id).is_dir()
+    assert (isolated_home / ".local/state/eval-ratchet/example/runs" / run_id).is_dir()
     report = cli("report", run_id, "--config", cfg)
     assert report.exit_code == 0 and "3/3 passed" in report.stdout
     assert cli("verify", run_id, "--config", cfg).exit_code == 0
 
 
 def test_given_an_existing_config_when_init_then_refused_with_exit_2(tmp_path: Path) -> None:
-    (tmp_path / "evalratchet.toml").write_text("x")
+    (tmp_path / "eval-ratchet.toml").write_text("x")
     assert cli("init", str(tmp_path)).exit_code == 2
 
 

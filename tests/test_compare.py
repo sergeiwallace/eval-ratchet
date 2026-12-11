@@ -1,12 +1,12 @@
-"""`evalratchet compare`: baseline selection, the key check, the join and the four lists."""
+"""`eval-ratchet compare`: baseline selection, the key check, the join and the four lists."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from evalratchet import compare_runs, load_config
-from evalratchet.records import Comparison, ComparisonRefusal
+from eval_ratchet import compare_runs, load_config
+from eval_ratchet.records import Comparison, ComparisonRefusal
 from tests.runs import compare, compare_project, fixture_run
 
 

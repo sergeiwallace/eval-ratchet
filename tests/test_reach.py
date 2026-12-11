@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import plugins, sandbox
-from evalratchet.errors import IntegrityRefused
-from evalratchet.store import Store
+from eval_ratchet import plugins, sandbox
+from eval_ratchet.errors import IntegrityRefused
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 

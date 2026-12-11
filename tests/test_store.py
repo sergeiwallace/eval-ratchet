@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet.errors import ChainBroken, Refusal
-from evalratchet.records import record_digest
-from evalratchet.store import Store, genesis_digest, new_run_id
+from eval_ratchet.errors import ChainBroken, Refusal
+from eval_ratchet.records import record_digest
+from eval_ratchet.store import Store, genesis_digest, new_run_id
 from tests.factories import round_fields, suite_run
 
 

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet.records import Comparison
-from evalratchet.store import Store
+from eval_ratchet.records import Comparison
+from eval_ratchet.store import Store
 from tests.helpers import cli_json
 from tests.runs import compare_project, fixture_run
 

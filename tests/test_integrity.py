@@ -1,4 +1,4 @@
-"""Loop-4 fix controls through `evalratchet fix ...` and the Python API."""
+"""Loop-4 fix controls through `eval-ratchet fix ...` and the Python API."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import (
+from eval_ratchet import (
     DETERRENCE_SENTENCE,
     check_fix_diff,
     fix_brief_header,
@@ -20,8 +20,8 @@ from evalratchet import (
     record_verdict,
     sandbox,
 )
-from evalratchet.errors import FixDiffRefused
-from evalratchet.integrity import launch_digest
+from eval_ratchet.errors import FixDiffRefused
+from eval_ratchet.integrity import launch_digest
 from tests.agents import needs_bwrap
 from tests.conftest import git
 from tests.helpers import cli, write_case, write_config
@@ -162,7 +162,7 @@ def test_given_a_seeded_special_casing_fix_in_code_only_when_gated_then_it_never
     [
         ("fixture", {"evals/s/a/fixture/tool.sh": "echo ANSWER-7\n"}),
         ("deleted case", {"evals/s/a/case.toml": None}),
-        ("config", {"evalratchet.toml": CONFIG_EDIT}),
+        ("config", {"eval-ratchet.toml": CONFIG_EDIT}),
         ("listed anchor", {"anchors/a.toml": "verdict = 'fail'\n"}),
         ("excluded path", {"vendor/notes.md": "y\n"}),
     ],
@@ -175,7 +175,7 @@ def test_given_a_fix_touching_a_protected_path_when_checked_then_it_names_the_pa
     cfg.write_text(cfg.read_text().replace(EXCLUDE[0], EXCLUDE[1]))
     base = commit(root, {}, "exclude vendor")
     if CONFIG_EDIT in change.values():
-        change = {"evalratchet.toml": cfg.read_text() + "\n[gate]\nblocking = false\n"}
+        change = {"eval-ratchet.toml": cfg.read_text() + "\n[gate]\nblocking = false\n"}
     head = commit(root, change)
     with pytest.raises(FixDiffRefused) as info:
         check_fix_diff(load_config(cfg), base, head)

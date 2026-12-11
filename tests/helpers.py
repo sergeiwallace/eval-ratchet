@@ -7,7 +7,7 @@ from typing import Any
 
 from typer.testing import CliRunner
 
-from evalratchet.cli import app
+from eval_ratchet.cli import app
 
 VALIDATION = """
 [validation]
@@ -37,7 +37,7 @@ def write_config(root: Path, records: Path, extra: str = "", suite_extra: str = 
     [seal]
     min_free_mb = 0
     """
-    path = root / "evalratchet.toml"
+    path = root / "eval-ratchet.toml"
     path.write_text(textwrap.dedent(text) + textwrap.dedent(extra), encoding="utf-8")
     return path
 

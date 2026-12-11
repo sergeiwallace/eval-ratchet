@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet import engine, seal
-from evalratchet.config import load_config
-from evalratchet.errors import SealRefused
-from evalratchet.store import Store
+from eval_ratchet import engine, seal
+from eval_ratchet.config import load_config
+from eval_ratchet.errors import SealRefused
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.conftest import git, make_repo
 from tests.helpers import cli, write_case, write_config

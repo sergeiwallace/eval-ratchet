@@ -25,8 +25,8 @@ CHANGELOG = """# Changelog
 
 
 def make_tree(root: Path, version: str, changelog: str = CHANGELOG) -> Path:
-    (root / "src" / "evalratchet").mkdir(parents=True)
-    (root / "src" / "evalratchet" / "__init__.py").write_text(
+    (root / "src" / "eval_ratchet").mkdir(parents=True)
+    (root / "src" / "eval_ratchet" / "__init__.py").write_text(
         f'"""doc."""\n\n__version__ = "{version}"\n', encoding="utf-8"
     )
     (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
@@ -71,7 +71,7 @@ def test_given_an_empty_changelog_section_when_notes_run_then_exit_1(tmp_path: P
 
 
 def test_given_this_repository_when_notes_run_for_its_version_then_a_section_prints() -> None:
-    from evalratchet import __version__
+    from eval_ratchet import __version__
 
     out = run_notes(f"v{__version__}", REPO_ROOT)
     assert out.returncode == 0, out.stderr

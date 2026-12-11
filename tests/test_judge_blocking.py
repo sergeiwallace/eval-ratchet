@@ -13,9 +13,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from evalratchet import load_config
-from evalratchet.judges import blocking_refusals
-from evalratchet.records import JudgeCalibration
+from eval_ratchet import load_config
+from eval_ratchet.judges import blocking_refusals
+from eval_ratchet.records import JudgeCalibration
 from tests.agents import needs_bwrap
 from tests.helpers import cli_json, write_case
 from tests.judging import DECISION, PAIRWISE, JudgedProject, judge_case

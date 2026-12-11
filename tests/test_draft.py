@@ -1,4 +1,4 @@
-"""`evalratchet run --draft`: unadmitted cases run, and nothing accepts what a draft writes."""
+"""`eval-ratchet run --draft`: unadmitted cases run, and nothing accepts what a draft writes."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from evalratchet.records import Comparison
-from evalratchet.store import Store
+from eval_ratchet.records import Comparison
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.conftest import REPO_ROOT
 from tests.helpers import cli, write_case, write_config

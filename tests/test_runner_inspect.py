@@ -1,4 +1,4 @@
-"""The `inspect` runner, driven through `evalratchet run` on Inspect's `mockllm/model`."""
+"""The `inspect` runner, driven through `eval-ratchet run` on Inspect's `mockllm/model`."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from evalratchet import __version__
-from evalratchet.store import Store
+from eval_ratchet import __version__
+from eval_ratchet.store import Store
 from tests.agents import needs_bwrap
 from tests.helpers import cli, write_case, write_config
 
@@ -117,7 +117,7 @@ def test_given_no_inspect_extra_when_an_inspect_case_runs_then_exit_2_names_the_
     )
     code, data = run(project(tmp_path), trials=1)
     assert code == 2
-    assert "uv tool install 'evalratchet[inspect]'" in data["error"]
+    assert "uv tool install 'eval-ratchet[inspect]'" in data["error"]
 
 
 @needs_bwrap

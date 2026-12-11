@@ -7,7 +7,7 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from evalratchet.records import (
+from eval_ratchet.records import (
     KEY_FIELDS,
     RECORDS,
     Comparison,
@@ -19,7 +19,7 @@ from evalratchet.records import (
 from tests.conftest import REPO_ROOT
 from tests.factories import round_fields
 
-SCHEMA_DIR = REPO_ROOT / "src" / "evalratchet" / "schemas"
+SCHEMA_DIR = REPO_ROOT / "src" / "eval_ratchet" / "schemas"
 
 
 def committed_schema(name: str) -> dict:

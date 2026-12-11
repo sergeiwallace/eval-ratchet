@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from evalratchet.store import Store
+from eval_ratchet.store import Store
 from tests.helpers import cli_json, write_case, write_config
 
 FAKE = Path(__file__).resolve().parent / "fakes" / "judge.py"

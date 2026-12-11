@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from evalratchet.store import Store
+from eval_ratchet.store import Store
 from tests.runs import compare, compare_project, fixture_run, pair_key
 
 AUTHORITIES = '\n[waivers]\nauthorities = [{ id = "maintainer", kind = "human" }, { id = "bot", kind = "agent" }]\n'
